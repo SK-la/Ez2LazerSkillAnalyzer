@@ -9,7 +9,7 @@ extern "C" {
 #endif
 
 /* Legacy UTF-8 file-path API. The path is exactly length bytes and is not NUL-terminated. */
-double calculate_sr_from_osu_file(const char *path_utf8, size_t length);
+double ez_calculate_sr_for_file(const char *path_utf8, size_t length);
 
 typedef struct EzSrNote {
     int32_t col;
@@ -37,29 +37,29 @@ enum EzSrStatus {
 };
 
 /* `notes` has count entries; `cross` has key_count + 1 doubles; `out` is written on success. */
-int32_t ez_sr_calculate(const EzSrNote *notes, size_t count, int32_t key_count, double od,
+int32_t ez_calculate_sr(const EzSrNote *notes, size_t count, int32_t key_count, double od,
                         const double *cross, EzSrConfig config, EzSrResult *out);
 /* Returns a process-lifetime matrix pointer, or NULL for unsupported key counts (valid: 1..18). */
-const double *ez_sr_cross_matrix(int32_t key_count);
-size_t ez_sr_cross_matrix_len(int32_t key_count);
+const double *ez_get_sr_cross_matrix(int32_t key_count);
+size_t ez_get_sr_cross_matrix_length(int32_t key_count);
 
-typedef struct EzChartDifficultyV1 {
+typedef struct EzChartDifficulty {
     double star_rating;
     int32_t max_combo;
     int32_t ruleset_id; /* Standard=0, Taiko=1, Catch=2, Mania=3. */
-} EzChartDifficultyV1;
+} EzChartDifficulty;
 
-typedef struct EzMinaAxesV1 {
+typedef struct EzMinaAxes {
     double axes[8]; /* Overall, Stream, Jumpstream, Handstream, Stamina, Jack, Chordjack, Technical. */
-} EzMinaAxesV1;
+} EzMinaAxes;
 
-typedef struct EzCsiPatternValueV1 {
+typedef struct EzCsiPatternValue {
     uint32_t pattern_id;
     double score;
     double confidence;
-} EzCsiPatternValueV1;
+} EzCsiPatternValue;
 
-enum EzCsiPatternIdV1 {
+enum EzCsiPatternId {
     EZ_CSI_RC_CHORDSTREAM = 0,
     EZ_CSI_RC_BRACKET = 1,
     EZ_CSI_RC_DELAY = 2,
@@ -86,7 +86,7 @@ enum EzCsiPatternIdV1 {
     EZ_CSI_PATTERN_LN_AGGREGATE = 0x200
 };
 
-typedef struct EzCsiAnalysisV1 {
+typedef struct EzCsiAnalysis {
     uint32_t key_count;
     uint32_t note_count;
     double duration_ms;
@@ -95,12 +95,12 @@ typedef struct EzCsiAnalysisV1 {
     uint32_t all_pattern_count;
     uint32_t primary_pattern_id; /* UINT32_MAX when no primary pattern exists. */
     uint32_t warnings; /* Bit 0: too little source-note data. */
-    EzCsiPatternValueV1 selected_patterns[32];
-    EzCsiPatternValueV1 all_patterns[32];
-} EzCsiAnalysisV1;
+    EzCsiPatternValue selected_patterns[32];
+    EzCsiPatternValue all_patterns[32];
+} EzCsiAnalysis;
 
-/* EzCsiAnalysisV1.metrics indices follow this enum in order. */
-enum EzCsiMetricIndexV1 {
+/* EzCsiAnalysis.metrics indices follow this enum in order. */
+enum EzCsiMetricIndex {
     EZ_CSI_METRIC_KEY_COUNT = 0,
     EZ_CSI_METRIC_NOTE_COUNT = 1,
     EZ_CSI_METRIC_DURATION_MS = 2,
@@ -154,7 +154,7 @@ enum EzCsiMetricIndexV1 {
     EZ_CSI_METRIC_STAMINA_PRESSURE = 50
 };
 
-typedef struct EzScoreInputV1 {
+typedef struct EzScoreInput {
     int32_t statistics[18]; /* Perfect, Great, Good, Ok, Meh, Miss, Geki, Katu, LargeTickHit, LargeTickMiss, SmallTickHit, SmallTickMiss, SliderTailHit, SliderTailMiss, IgnoreHit, IgnoreMiss, StrongGreat, StrongOk. */
     int32_t max_combo;
     int64_t total_score;
@@ -163,9 +163,9 @@ typedef struct EzScoreInputV1 {
     uint32_t classic_slider_accuracy; /* 0=default, 1=force classic, 2=disable. */
     uint32_t difficulty_adjustment_mask; /* HP, CS, OD, AR, slider multiplier, slider tick rate. */
     double difficulty_adjustment_values[6];
-} EzScoreInputV1;
+} EzScoreInput;
 
-typedef struct EzScorePerformanceV1 {
+typedef struct EzScorePerformance {
     int32_t ruleset_id;
     int32_t max_combo;
     double difficulty_star_rating;
@@ -183,14 +183,14 @@ typedef struct EzScorePerformanceV1 {
     double aim_estimated_slider_breaks;
     double speed_estimated_slider_breaks;
     double estimated_unstable_rate;
-} EzScorePerformanceV1;
+} EzScorePerformance;
 
-typedef struct EzTargetChartDifficultyV1 {
+typedef struct EzTargetChartDifficulty {
     double star_rating;
     int32_t max_combo;
     int32_t source_ruleset_id;
     int32_t target_ruleset_id;
-} EzTargetChartDifficultyV1;
+} EzTargetChartDifficulty;
 
 enum EzAnalysisStatus {
     EZ_ANALYSIS_OK = 0,
@@ -209,7 +209,7 @@ enum EzConversionStatus {
     EZ_CONVERSION_CALCULATION_FAILED = -4
 };
 
-enum EzModFlagV1 {
+enum EzModFlag {
     EZ_MOD_NO_FAIL = 1ULL << 0,
     EZ_MOD_EASY = 1ULL << 1,
     EZ_MOD_TOUCH_DEVICE = 1ULL << 2,
@@ -231,18 +231,18 @@ enum EzModFlagV1 {
     EZ_MOD_CLASSIC = 1ULL << 18
 };
 
-int32_t ez_chart_difficulty_from_bytes_v1(const uint8_t *input, size_t length, double clock_rate,
-                                           EzChartDifficultyV1 *out);
-int32_t ez_score_performance_from_bytes_v1(const uint8_t *input, size_t length, double rate,
-                                            uint64_t mod_flags, const EzScoreInputV1 *score,
-                                            EzScorePerformanceV1 *out);
-int32_t ez_mina_chart_axes_from_bytes_v1(const uint8_t *input, size_t length, float rate,
-                                         EzMinaAxesV1 *out);
-int32_t ez_csi_chart_analysis_from_bytes_v1(const uint8_t *input, size_t length, double bpm,
-                                            double rate, EzCsiAnalysisV1 *out);
-int32_t ez_chart_difficulty_for_ruleset_from_bytes_v1(const uint8_t *input, size_t length,
-                                                       int32_t target_ruleset_id, double clock_rate,
-                                                       EzTargetChartDifficultyV1 *out);
+int32_t ez_calculate_chart_difficulty(const uint8_t *input, size_t length,
+                                      double clock_rate, EzChartDifficulty *out);
+int32_t ez_calculate_score_performance(const uint8_t *input, size_t length, double rate,
+                                       uint64_t mod_flags, const EzScoreInput *score,
+                                       EzScorePerformance *out);
+int32_t ez_calculate_mina_chart_axes(const uint8_t *input, size_t length, float rate,
+                                     EzMinaAxes *out);
+int32_t ez_analyze_csi_chart(const uint8_t *input, size_t length, double bpm, double rate,
+                             EzCsiAnalysis *out);
+int32_t ez_calculate_chart_difficulty_for_ruleset(const uint8_t *input, size_t length,
+                                                  int32_t target_ruleset_id, double clock_rate,
+                                                  EzTargetChartDifficulty *out);
 
 #ifdef __cplusplus
 }
@@ -257,17 +257,17 @@ int32_t ez_chart_difficulty_for_ruleset_from_bytes_v1(const uint8_t *input, size
 EZ2LAZER_STATIC_ASSERT(sizeof(EzSrNote) == 12, "EzSrNote ABI size");
 EZ2LAZER_STATIC_ASSERT(sizeof(EzSrResult) == 64, "EzSrResult ABI size");
 EZ2LAZER_STATIC_ASSERT(sizeof(EzSrConfig) == 16, "EzSrConfig ABI size");
-EZ2LAZER_STATIC_ASSERT(sizeof(EzChartDifficultyV1) == 16, "EzChartDifficultyV1 ABI size");
-EZ2LAZER_STATIC_ASSERT(sizeof(EzMinaAxesV1) == 64, "EzMinaAxesV1 ABI size");
-EZ2LAZER_STATIC_ASSERT(sizeof(EzCsiPatternValueV1) == 24, "EzCsiPatternValueV1 ABI size");
-EZ2LAZER_STATIC_ASSERT(sizeof(EzCsiAnalysisV1) == 1976, "EzCsiAnalysisV1 ABI size");
-EZ2LAZER_STATIC_ASSERT(sizeof(EzScoreInputV1) == 160, "EzScoreInputV1 ABI size");
-EZ2LAZER_STATIC_ASSERT(sizeof(EzScorePerformanceV1) == 128, "EzScorePerformanceV1 ABI size");
-EZ2LAZER_STATIC_ASSERT(sizeof(EzTargetChartDifficultyV1) == 24, "EzTargetChartDifficultyV1 ABI size");
-EZ2LAZER_STATIC_ASSERT(offsetof(EzCsiAnalysisV1, metrics) == 16, "EzCsiAnalysisV1.metrics ABI offset");
-EZ2LAZER_STATIC_ASSERT(offsetof(EzCsiAnalysisV1, selected_patterns) == 440, "EzCsiAnalysisV1.selected_patterns ABI offset");
-EZ2LAZER_STATIC_ASSERT(offsetof(EzCsiAnalysisV1, all_patterns) == 1208, "EzCsiAnalysisV1.all_patterns ABI offset");
-EZ2LAZER_STATIC_ASSERT(offsetof(EzScoreInputV1, difficulty_adjustment_values) == 112, "EzScoreInputV1.difficulty_adjustment_values ABI offset");
+EZ2LAZER_STATIC_ASSERT(sizeof(EzChartDifficulty) == 16, "EzChartDifficulty ABI size");
+EZ2LAZER_STATIC_ASSERT(sizeof(EzMinaAxes) == 64, "EzMinaAxes ABI size");
+EZ2LAZER_STATIC_ASSERT(sizeof(EzCsiPatternValue) == 24, "EzCsiPatternValue ABI size");
+EZ2LAZER_STATIC_ASSERT(sizeof(EzCsiAnalysis) == 1976, "EzCsiAnalysis ABI size");
+EZ2LAZER_STATIC_ASSERT(sizeof(EzScoreInput) == 160, "EzScoreInput ABI size");
+EZ2LAZER_STATIC_ASSERT(sizeof(EzScorePerformance) == 128, "EzScorePerformance ABI size");
+EZ2LAZER_STATIC_ASSERT(sizeof(EzTargetChartDifficulty) == 24, "EzTargetChartDifficulty ABI size");
+EZ2LAZER_STATIC_ASSERT(offsetof(EzCsiAnalysis, metrics) == 16, "EzCsiAnalysis.metrics ABI offset");
+EZ2LAZER_STATIC_ASSERT(offsetof(EzCsiAnalysis, selected_patterns) == 440, "EzCsiAnalysis.selected_patterns ABI offset");
+EZ2LAZER_STATIC_ASSERT(offsetof(EzCsiAnalysis, all_patterns) == 1208, "EzCsiAnalysis.all_patterns ABI offset");
+EZ2LAZER_STATIC_ASSERT(offsetof(EzScoreInput, difficulty_adjustment_values) == 112, "EzScoreInput.difficulty_adjustment_values ABI offset");
 
 #undef EZ2LAZER_STATIC_ASSERT
 #endif

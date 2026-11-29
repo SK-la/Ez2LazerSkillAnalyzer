@@ -25,8 +25,8 @@ pub const PARSE_FAILED: i32 = -2;
 pub const UNSUPPORTED: i32 = -3;
 pub const CALCULATION_FAILED: i32 = -4;
 pub const ENGINE_FAILED: i32 = -5;
-pub const MAX_CSI_PATTERN_VALUES_V1: usize = 32;
-pub const CSI_METRIC_COUNT_V1: usize = 51;
+pub const MAX_CSI_PATTERN_VALUES: usize = 32;
+pub const CSI_METRIC_COUNT: usize = 51;
 
 pub const MOD_NO_FAIL: u64 = 1 << 0;
 pub const MOD_EASY: u64 = 1 << 1;
@@ -52,7 +52,7 @@ const SUPPORTED_SCORE_MODS: u64 = (1 << 19) - 1;
 
 #[repr(C)]
 #[derive(Clone, Copy, Debug, PartialEq)]
-pub struct EzChartDifficultyV1 {
+pub struct EzChartDifficulty {
     pub star_rating: f64,
     pub max_combo: i32,
     pub ruleset_id: i32,
@@ -61,7 +61,7 @@ pub struct EzChartDifficultyV1 {
 /// Mina axis values in stable order: overall, stream, jumpstream, handstream, stamina, jack, chordjack, tech.
 #[repr(C)]
 #[derive(Clone, Copy, Debug, Default, PartialEq)]
-pub struct EzMinaAxesV1 {
+pub struct EzMinaAxes {
     pub axes: [f64; 8],
 }
 
@@ -69,7 +69,7 @@ pub struct EzMinaAxesV1 {
 /// index (0..14), LN axes use `0x100 + LnPatternAxis::ALL` index, and the aggregate `ln` pattern uses `0x200`.
 #[repr(C)]
 #[derive(Clone, Copy, Debug, Default, PartialEq)]
-pub struct EzCsiPatternValueV1 {
+pub struct EzCsiPatternValue {
     pub pattern_id: u32,
     pub score: f64,
     pub confidence: f64,
@@ -96,38 +96,38 @@ pub struct EzCsiPatternValueV1 {
 /// is a bit mask where bit 0 means the source chart contains too little note data.
 #[repr(C)]
 #[derive(Clone, Copy, Debug, PartialEq)]
-pub struct EzCsiAnalysisV1 {
+pub struct EzCsiAnalysis {
     pub key_count: u32,
     pub note_count: u32,
     pub duration_ms: f64,
-    pub metrics: [f64; CSI_METRIC_COUNT_V1],
+    pub metrics: [f64; CSI_METRIC_COUNT],
     pub selected_pattern_count: u32,
     pub all_pattern_count: u32,
     /// Stable pattern ID, or `u32::MAX` if the analyzer produced no primary pattern.
     pub primary_pattern_id: u32,
     pub warnings: u32,
-    pub selected_patterns: [EzCsiPatternValueV1; MAX_CSI_PATTERN_VALUES_V1],
-    pub all_patterns: [EzCsiPatternValueV1; MAX_CSI_PATTERN_VALUES_V1],
+    pub selected_patterns: [EzCsiPatternValue; MAX_CSI_PATTERN_VALUES],
+    pub all_patterns: [EzCsiPatternValue; MAX_CSI_PATTERN_VALUES],
 }
 
-impl Default for EzCsiAnalysisV1 {
+impl Default for EzCsiAnalysis {
     fn default() -> Self {
         Self {
             key_count: 0,
             note_count: 0,
             duration_ms: 0.0,
-            metrics: [0.0; CSI_METRIC_COUNT_V1],
+            metrics: [0.0; CSI_METRIC_COUNT],
             selected_pattern_count: 0,
             all_pattern_count: 0,
             primary_pattern_id: u32::MAX,
             warnings: 0,
-            selected_patterns: [EzCsiPatternValueV1::default(); MAX_CSI_PATTERN_VALUES_V1],
-            all_patterns: [EzCsiPatternValueV1::default(); MAX_CSI_PATTERN_VALUES_V1],
+            selected_patterns: [EzCsiPatternValue::default(); MAX_CSI_PATTERN_VALUES],
+            all_patterns: [EzCsiPatternValue::default(); MAX_CSI_PATTERN_VALUES],
         }
     }
 }
 
-/// Fixed-layout score data for [`ez_score_performance_from_bytes_v1`].
+/// Fixed-layout score data for [`ez_calculate_score_performance`].
 ///
 /// `statistics` uses [`HitResult::ALL`] order: Perfect, Great, Good, Ok, Meh, Miss, Geki,
 /// Katu, LargeTickHit, LargeTickMiss, SmallTickHit, SmallTickMiss, SliderTailHit,
@@ -137,7 +137,7 @@ impl Default for EzCsiAnalysisV1 {
 /// AR, slider multiplier, slider tick rate order.
 #[repr(C)]
 #[derive(Clone, Copy, Debug, PartialEq)]
-pub struct EzScoreInputV1 {
+pub struct EzScoreInput {
     pub statistics: [i32; HitResult::COUNT],
     pub max_combo: i32,
     pub total_score: i64,
@@ -148,7 +148,7 @@ pub struct EzScoreInputV1 {
     pub difficulty_adjustment_values: [f64; 6],
 }
 
-impl Default for EzScoreInputV1 {
+impl Default for EzScoreInput {
     fn default() -> Self {
         Self {
             statistics: [0; HitResult::COUNT],
@@ -173,7 +173,7 @@ impl Default for EzScoreInputV1 {
 /// Mania reports `difficulty`; Catch reports only `total`.
 #[repr(C)]
 #[derive(Clone, Copy, Debug, PartialEq)]
-pub struct EzScorePerformanceV1 {
+pub struct EzScorePerformance {
     pub ruleset_id: i32,
     pub max_combo: i32,
     pub difficulty_star_rating: f64,
@@ -193,7 +193,7 @@ pub struct EzScorePerformanceV1 {
     pub estimated_unstable_rate: f64,
 }
 
-impl Default for EzScorePerformanceV1 {
+impl Default for EzScorePerformance {
     fn default() -> Self {
         Self {
             ruleset_id: -1,
@@ -225,11 +225,11 @@ impl Default for EzScorePerformanceV1 {
 /// The caller must provide `length` initialized readable bytes at `input` and a writable,
 /// aligned result at `out`. The buffers must not overlap or be concurrently modified.
 #[unsafe(no_mangle)]
-pub unsafe extern "C" fn ez_chart_difficulty_from_bytes_v1(
+pub unsafe extern "C" fn ez_calculate_chart_difficulty(
     input: *const u8,
     length: usize,
     clock_rate: f64,
-    out: *mut EzChartDifficultyV1,
+    out: *mut EzChartDifficulty,
 ) -> i32 {
     if input.is_null()
         || out.is_null()
@@ -266,7 +266,7 @@ pub unsafe extern "C" fn ez_chart_difficulty_from_bytes_v1(
         return CALCULATION_FAILED;
     }
     unsafe {
-        out.write(EzChartDifficultyV1 {
+        out.write(EzChartDifficulty {
             star_rating: result.star_rating(),
             max_combo: result.max_combo(),
             ruleset_id: result.ruleset() as i32,
@@ -284,16 +284,16 @@ pub unsafe extern "C" fn ez_chart_difficulty_from_bytes_v1(
 ///
 /// # Safety
 /// `input` must point to `length` initialized readable bytes, `score` to an aligned initialized
-/// [`EzScoreInputV1`], and `out` to an aligned writable [`EzScorePerformanceV1`]. The three buffers
+/// [`EzScoreInput`], and `out` to an aligned writable [`EzScorePerformance`]. The three buffers
 /// must not overlap or be concurrently modified.
 #[unsafe(no_mangle)]
-pub unsafe extern "C" fn ez_score_performance_from_bytes_v1(
+pub unsafe extern "C" fn ez_calculate_score_performance(
     input: *const u8,
     length: usize,
     rate: f64,
     mod_flags: u64,
-    score: *const EzScoreInputV1,
-    out: *mut EzScorePerformanceV1,
+    score: *const EzScoreInput,
+    out: *mut EzScorePerformance,
 ) -> i32 {
     if input.is_null()
         || score.is_null()
@@ -356,11 +356,11 @@ pub unsafe extern "C" fn ez_score_performance_from_bytes_v1(
     }
     score_info.statistics = statistics;
 
-    let mut result = EzScorePerformanceV1 {
+    let mut result = EzScorePerformance {
         ruleset_id: attrs.ruleset() as i32,
         max_combo: attrs.max_combo(),
         difficulty_star_rating: attrs.star_rating(),
-        ..EzScorePerformanceV1::default()
+        ..EzScorePerformance::default()
     };
     let calculated = match &attrs {
         AnyDifficultyAttributes::Osu(difficulty) => {
@@ -441,7 +441,7 @@ fn mods_from_score_flags(flags: u64) -> Vec<Mod> {
     mods
 }
 
-fn write_osu_performance(result: &mut EzScorePerformanceV1, pp: OsuPerformanceAttributes) -> bool {
+fn write_osu_performance(result: &mut EzScorePerformance, pp: OsuPerformanceAttributes) -> bool {
     result.total = pp.total;
     result.aim = pp.aim;
     result.speed = pp.speed;
@@ -464,7 +464,7 @@ fn write_osu_performance(result: &mut EzScorePerformanceV1, pp: OsuPerformanceAt
 }
 
 fn write_taiko_performance(
-    result: &mut EzScorePerformanceV1,
+    result: &mut EzScorePerformance,
     pp: TaikoPerformanceAttributes,
 ) -> bool {
     result.total = pp.total;
@@ -475,7 +475,7 @@ fn write_taiko_performance(
 }
 
 fn write_catch_performance(
-    result: &mut EzScorePerformanceV1,
+    result: &mut EzScorePerformance,
     pp: CatchPerformanceAttributes,
 ) -> bool {
     result.total = pp.total;
@@ -483,7 +483,7 @@ fn write_catch_performance(
 }
 
 fn write_mania_performance(
-    result: &mut EzScorePerformanceV1,
+    result: &mut EzScorePerformance,
     pp: ManiaPerformanceAttributes,
 ) -> bool {
     result.total = pp.total;
@@ -531,13 +531,13 @@ fn mods_with_adjustment(
 ///
 /// # Safety
 /// `input` must reference `length` initialized readable bytes and `out` must be an aligned writable
-/// `EzMinaAxesV1`. The buffers must not overlap or be concurrently modified.
+/// `EzMinaAxes`. The buffers must not overlap or be concurrently modified.
 #[unsafe(no_mangle)]
-pub unsafe extern "C" fn ez_mina_chart_axes_from_bytes_v1(
+pub unsafe extern "C" fn ez_calculate_mina_chart_axes(
     input: *const u8,
     length: usize,
     rate: f32,
-    out: *mut EzMinaAxesV1,
+    out: *mut EzMinaAxes,
 ) -> i32 {
     if input.is_null() || out.is_null() || length == 0 || length > isize::MAX as usize {
         return INVALID_INPUT;
@@ -568,7 +568,7 @@ pub unsafe extern "C" fn ez_mina_chart_axes_from_bytes_v1(
     };
     let axes = std::array::from_fn(|index| vector.get(EzMinaSkillAxis::ALL[index]));
     unsafe {
-        out.write(EzMinaAxesV1 { axes });
+        out.write(EzMinaAxes { axes });
     }
     OK
 }
@@ -578,18 +578,18 @@ pub unsafe extern "C" fn ez_mina_chart_axes_from_bytes_v1(
 /// The caller supplies the representative beatmap BPM because osu! files store timing points, not
 /// the metadata BPM value used by Ez2Lazer's chart analyzer. Rate 1.0 is No Mod. The output is
 /// untouched on failure. Stable numeric pattern IDs and metric ordering are documented on
-/// [`EzCsiPatternValueV1`] and [`EzCsiAnalysisV1`].
+/// [`EzCsiPatternValue`] and [`EzCsiAnalysis`].
 ///
 /// # Safety
 /// `input` must reference `length` initialized readable bytes and `out` must be an aligned writable
-/// `EzCsiAnalysisV1`. The buffers must not overlap or be concurrently modified.
+/// `EzCsiAnalysis`. The buffers must not overlap or be concurrently modified.
 #[unsafe(no_mangle)]
-pub unsafe extern "C" fn ez_csi_chart_analysis_from_bytes_v1(
+pub unsafe extern "C" fn ez_analyze_csi_chart(
     input: *const u8,
     length: usize,
     bpm: f64,
     rate: f64,
-    out: *mut EzCsiAnalysisV1,
+    out: *mut EzCsiAnalysis,
 ) -> i32 {
     if input.is_null()
         || out.is_null()
@@ -640,7 +640,7 @@ pub unsafe extern "C" fn ez_csi_chart_analysis_from_bytes_v1(
         Err(_) => return CALCULATION_FAILED,
     };
     let analysis = EzPatternAnalyzer::analyze_features(input_map, rate, &features);
-    let result = match csi_analysis_v1(&analysis) {
+    let result = match csi_analysis(&analysis) {
         Some(result) => result,
         None => return CALCULATION_FAILED,
     };
@@ -648,7 +648,7 @@ pub unsafe extern "C" fn ez_csi_chart_analysis_from_bytes_v1(
     OK
 }
 
-fn csi_analysis_v1(analysis: &EzPatternAnalysis) -> Option<EzCsiAnalysisV1> {
+fn csi_analysis(analysis: &EzPatternAnalysis) -> Option<EzCsiAnalysis> {
     let metrics = &analysis.metrics;
     let metric_values = [
         metrics.key_count as f64,
@@ -704,12 +704,12 @@ fn csi_analysis_v1(analysis: &EzPatternAnalysis) -> Option<EzCsiAnalysisV1> {
         metrics.stamina_pressure,
     ];
     if metric_values.iter().any(|value| !value.is_finite())
-        || analysis.all_patterns.len() > MAX_CSI_PATTERN_VALUES_V1
-        || analysis.patterns.len() > MAX_CSI_PATTERN_VALUES_V1
+        || analysis.all_patterns.len() > MAX_CSI_PATTERN_VALUES
+        || analysis.patterns.len() > MAX_CSI_PATTERN_VALUES
     {
         return None;
     }
-    let mut result = EzCsiAnalysisV1 {
+    let mut result = EzCsiAnalysis {
         key_count: u32::try_from(analysis.key_count).ok()?,
         note_count: u32::try_from(metrics.note_count).ok()?,
         duration_ms: metrics.duration_ms,
@@ -722,7 +722,7 @@ fn csi_analysis_v1(analysis: &EzPatternAnalysis) -> Option<EzCsiAnalysisV1> {
             .and_then(|pattern| csi_pattern_id(pattern.id))
             .unwrap_or(u32::MAX),
         warnings: u32::from(!analysis.warnings.is_empty()),
-        ..EzCsiAnalysisV1::default()
+        ..EzCsiAnalysis::default()
     };
     for (target, pattern) in result.selected_patterns.iter_mut().zip(&analysis.patterns) {
         *target = csi_pattern_value(pattern.id, pattern.score, pattern.confidence)?;
@@ -733,8 +733,8 @@ fn csi_analysis_v1(analysis: &EzPatternAnalysis) -> Option<EzCsiAnalysisV1> {
     Some(result)
 }
 
-fn csi_pattern_value(id: &str, score: f64, confidence: f64) -> Option<EzCsiPatternValueV1> {
-    Some(EzCsiPatternValueV1 {
+fn csi_pattern_value(id: &str, score: f64, confidence: f64) -> Option<EzCsiPatternValue> {
+    Some(EzCsiPatternValue {
         pattern_id: csi_pattern_id(id)?,
         score,
         confidence,
@@ -769,14 +769,14 @@ mod tests {
 
     #[test]
     fn rates_mania_bytes_and_preserves_output_on_parse_failure() {
-        let mut output = EzChartDifficultyV1 {
+        let mut output = EzChartDifficulty {
             star_rating: -1.0,
             max_combo: -1,
             ruleset_id: -1,
         };
         let fixture = include_bytes!("../tests/fixtures/mania-diffcalc-test.osu");
         let status = unsafe {
-            ez_chart_difficulty_from_bytes_v1(fixture.as_ptr(), fixture.len(), 1.5, &mut output)
+            ez_calculate_chart_difficulty(fixture.as_ptr(), fixture.len(), 1.5, &mut output)
         };
         assert_eq!(status, OK);
         assert_eq!(output.ruleset_id, 3);
@@ -786,7 +786,7 @@ mod tests {
         let before = output;
         let invalid = b"not an osu file";
         let status = unsafe {
-            ez_chart_difficulty_from_bytes_v1(invalid.as_ptr(), invalid.len(), 1.0, &mut output)
+            ez_calculate_chart_difficulty(invalid.as_ptr(), invalid.len(), 1.0, &mut output)
         };
         assert_eq!(status, PARSE_FAILED);
         assert_eq!(output, before);
@@ -803,9 +803,9 @@ mod tests {
             let time = row * 50;
             bytes.push_str(&format!("{x},192,{time},1,0\n"));
         }
-        let mut result = EzMinaAxesV1::default();
+        let mut result = EzMinaAxes::default();
         let status = unsafe {
-            ez_mina_chart_axes_from_bytes_v1(bytes.as_ptr(), bytes.len(), 1.0, &mut result)
+            ez_calculate_mina_chart_axes(bytes.as_ptr(), bytes.len(), 1.0, &mut result)
         };
         assert_eq!(status, OK);
         assert!((result.axes[0] - 13.2229395).abs() < 0.25);
@@ -816,9 +816,9 @@ mod tests {
     #[test]
     fn csi_binary_abi_exposes_fixed_metric_and_pattern_layout() {
         let fixture = include_bytes!("../tests/fixtures/mania-diffcalc-test.osu");
-        let mut result = EzCsiAnalysisV1::default();
+        let mut result = EzCsiAnalysis::default();
         let status = unsafe {
-            ez_csi_chart_analysis_from_bytes_v1(
+            ez_analyze_csi_chart(
                 fixture.as_ptr(),
                 fixture.len(),
                 120.0,
@@ -832,13 +832,13 @@ mod tests {
         assert_eq!(result.metrics[1], f64::from(result.note_count));
         assert!(result.duration_ms.is_finite());
         assert!(result.metrics.iter().all(|value| value.is_finite()));
-        assert!(result.all_pattern_count as usize <= MAX_CSI_PATTERN_VALUES_V1);
-        assert!(result.selected_pattern_count as usize <= MAX_CSI_PATTERN_VALUES_V1);
+        assert!(result.all_pattern_count as usize <= MAX_CSI_PATTERN_VALUES);
+        assert!(result.selected_pattern_count as usize <= MAX_CSI_PATTERN_VALUES);
         assert_eq!(result.all_patterns[0].pattern_id, result.primary_pattern_id);
 
         let before = result;
         let invalid_rate = unsafe {
-            ez_csi_chart_analysis_from_bytes_v1(
+            ez_analyze_csi_chart(
                 fixture.as_ptr(),
                 fixture.len(),
                 120.0,
@@ -854,11 +854,11 @@ mod tests {
     fn csi_binary_abi_rejects_other_rulesets_without_touching_output() {
         let bytes =
             b"osu file format v14\n[General]\nMode:0\n[Difficulty]\nCircleSize:4\n[HitObjects]\n";
-        let mut result = EzCsiAnalysisV1::default();
+        let mut result = EzCsiAnalysis::default();
         result.key_count = u32::MAX;
         let before = result;
         let status = unsafe {
-            ez_csi_chart_analysis_from_bytes_v1(
+            ez_analyze_csi_chart(
                 bytes.as_ptr(),
                 bytes.len(),
                 120.0,
@@ -892,19 +892,19 @@ mod tests {
         ];
 
         for (bytes, ruleset_id) in cases {
-            let mut score = EzScoreInputV1 {
+            let mut score = EzScoreInput {
                 max_combo: 1000,
                 total_score: 1_000_000,
                 legacy_total_score: 1_000_000,
                 accuracy: 1.0,
-                ..EzScoreInputV1::default()
+                ..EzScoreInput::default()
             };
             score.statistics[HitResult::Great as usize] = 64;
             score.statistics[HitResult::Perfect as usize] = 64;
-            let mut result = EzScorePerformanceV1::default();
+            let mut result = EzScorePerformance::default();
 
             let status = unsafe {
-                ez_score_performance_from_bytes_v1(
+                ez_calculate_score_performance(
                     bytes.as_ptr(),
                     bytes.len(),
                     1.0,
@@ -924,17 +924,17 @@ mod tests {
     #[test]
     fn score_binary_abi_applies_mods_rate_and_difficulty_adjustments() {
         let bytes = include_bytes!("../tests/fixtures/osu-diffcalc-test.osu");
-        let mut score = EzScoreInputV1 {
+        let mut score = EzScoreInput {
             max_combo: 100,
             accuracy: 0.98,
             difficulty_adjustment_mask: 1 << 2,
             difficulty_adjustment_values: [0.0, 0.0, 7.0, 0.0, 0.0, 0.0],
-            ..EzScoreInputV1::default()
+            ..EzScoreInput::default()
         };
         score.statistics[HitResult::Great as usize] = 64;
-        let mut result = EzScorePerformanceV1::default();
+        let mut result = EzScorePerformance::default();
         let status = unsafe {
-            ez_score_performance_from_bytes_v1(
+            ez_calculate_score_performance(
                 bytes.as_ptr(),
                 bytes.len(),
                 1.1,
@@ -950,17 +950,17 @@ mod tests {
     #[test]
     fn score_binary_abi_rejects_invalid_data_without_touching_output() {
         let bytes = include_bytes!("../tests/fixtures/osu-diffcalc-test.osu");
-        let mut score = EzScoreInputV1 {
+        let mut score = EzScoreInput {
             accuracy: f64::NAN,
-            ..EzScoreInputV1::default()
+            ..EzScoreInput::default()
         };
-        let mut output = EzScorePerformanceV1 {
+        let mut output = EzScorePerformance {
             ruleset_id: 42,
             total: 123.0,
-            ..EzScorePerformanceV1::default()
+            ..EzScorePerformance::default()
         };
         let status = unsafe {
-            ez_score_performance_from_bytes_v1(
+            ez_calculate_score_performance(
                 bytes.as_ptr(),
                 bytes.len(),
                 1.0,
@@ -975,7 +975,7 @@ mod tests {
 
         score.accuracy = 1.0;
         let status = unsafe {
-            ez_score_performance_from_bytes_v1(
+            ez_calculate_score_performance(
                 bytes.as_ptr(),
                 bytes.len(),
                 1.0,

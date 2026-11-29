@@ -80,7 +80,7 @@ impl SRAPI {
 
 #[allow(unsafe_code)]
 #[unsafe(no_mangle)]
-pub extern "C" fn calculate_sr_from_osu_file(path_ptr: *const c_char, len: usize) -> f64 {
+pub extern "C" fn ez_calculate_sr_for_file(path_ptr: *const c_char, len: usize) -> f64 {
     // Convert the C string to Rust string
     let path_bytes = unsafe { std::slice::from_raw_parts(path_ptr as *const u8, len) };
     let path_str = match std::str::from_utf8(path_bytes) {
