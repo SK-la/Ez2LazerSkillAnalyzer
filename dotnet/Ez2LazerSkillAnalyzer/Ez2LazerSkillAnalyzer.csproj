@@ -21,7 +21,7 @@
 
   <ItemGroup>
     <None Include="..\..\README.md" Pack="true" PackagePath="README.md" />
-    <None Include="..\..\LICENSE" Pack="true" PackagePath="license\" />
+    <None Include="..\..\LICENSE" Pack="true" PackagePath="license/" />
     <None Include="..\..\resources\EzSkills\NOTICE.md" Pack="true" PackagePath="NOTICE-MinaCalc.md" />
     <None Include="..\..\include\ez2lazer_skill_analyzer.h" Pack="true" PackagePath="include\ez2lazer_skill_analyzer.h" />
     <Content Include="$(NativeAssetsRoot)\runtimes\**\native\*"
