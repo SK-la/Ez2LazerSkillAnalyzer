@@ -64,5 +64,6 @@ fn exported_struct_layouts_match_the_published_c_abi() {
         112
     );
     assert_eq!(offset_of!(EzScorePerformanceV1, difficulty_star_rating), 8);
-    assert_eq!(offset_of!(EzTargetChartDifficultyV1, source_ruleset_id), 16);
+    assert_eq!(offset_of!(EzTargetChartDifficultyV1, source_ruleset_id), 12);
+    assert_eq!(offset_of!(EzTargetChartDifficultyV1, target_ruleset_id), 16);
 }
