@@ -1,0 +1,32 @@
+<Project Sdk="Microsoft.NET.Sdk">
+  <PropertyGroup>
+    <TargetFramework>net11.0</TargetFramework>
+    <Nullable>enable</Nullable>
+    <ImplicitUsings>enable</ImplicitUsings>
+    <AllowUnsafeBlocks>true</AllowUnsafeBlocks>
+    <PackageId>Ez2LazerSkillAnalyzer</PackageId>
+    <Version>1.0.0</Version>
+    <Authors>SK-la</Authors>
+    <RepositoryUrl>https://github.com/SK-la/Ez2LazerSkillAnalyzer</RepositoryUrl>
+    <RepositoryType>git</RepositoryType>
+    <PackageProjectUrl>https://github.com/SK-la/Ez2LazerSkillAnalyzer</PackageProjectUrl>
+    <Description>Direct C# bindings for the Ez2Lazer native skill analyzer.</Description>
+    <PackageTags>osu;beatmap;analysis;rust;native</PackageTags>
+    <PackageLicenseExpression>GPL-3.0-only</PackageLicenseExpression>
+    <PackageReadmeFile>README.md</PackageReadmeFile>
+    <NativeAssetsRoot>$(MSBuildThisFileDirectory)..\..\dist\nuget-assets</NativeAssetsRoot>
+    <GenerateDocumentationFile>true</GenerateDocumentationFile>
+    <NoWarn>$(NoWarn);CS1591</NoWarn>
+  </PropertyGroup>
+
+  <ItemGroup>
+    <None Include="..\..\README.md" Pack="true" PackagePath="README.md" />
+    <None Include="..\..\LICENSE" Pack="true" PackagePath="license\" />
+    <None Include="..\..\resources\EzSkills\NOTICE.md" Pack="true" PackagePath="NOTICE-MinaCalc.md" />
+    <None Include="..\..\include\ez2lazer_skill_analyzer.h" Pack="true" PackagePath="include\ez2lazer_skill_analyzer.h" />
+    <Content Include="$(NativeAssetsRoot)\runtimes\**\native\*"
+             Pack="true"
+             PackagePath="runtimes\%(RecursiveDir)%(Filename)%(Extension)"
+             Visible="false" />
+  </ItemGroup>
+</Project>

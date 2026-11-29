@@ -50,3 +50,32 @@ The chart-analysis golden comparison currently captures an unresolved KeyPattern
 ## License
 
 This project is licensed under GNU GPL version 3 only; see [`LICENSE`](LICENSE). Third-party components retain their own license terms and notices. In particular, `resources/EzSkills/NOTICE.md` records the MinaCalc WASM provenance, patch, and MIT license. Existing ppy MIT source notices are retained with their source files.
+
+## C# NuGet package
+
+The `Ez2LazerSkillAnalyzer` NuGet package provides a thin .NET 11 binding over the native C ABI and carries the Windows x64, Linux x64, macOS Intel, and macOS Apple Silicon libraries. It is published to the `SK-la` GitHub Packages NuGet feed when a release tag is pushed.
+
+Beatmap calls accept a `ReadOnlySpan<byte>` containing UTF-8 `.osu` data. The wrapper pins that memory only for the native call; it does not turn the data into JSON or copy the beatmap buffer. When Ez2Lazer already has Mania note data, `SR` accepts a `ReadOnlySpan<SrNote>` and passes the note array directly to Rust.
+
+```csharp
+using Ez2LazerSkillAnalyzer;
+
+ReadOnlySpan<byte> beatmapBytes = beatmapFileBytes;
+ChartDifficulty difficulty = SkillAnalyzer.ChartDifficulty(beatmapBytes);
+
+ReadOnlySpan<SrNote> notes = parsedNotes;
+SrResult sr = SkillAnalyzer.SR(notes, keyCount: 4, od: 8);
+```
+
+CSI metrics are exposed in `CsiAnalysis.Metrics` using `CsiMetricIndex` for stable field names. The package contains the native runtime assets and loads the matching library through .NET P/Invoke. The C header and native binaries are included for hosts that call the ABI directly. Package metadata identifies this project as GPL-3.0-only; the MinaCalc notice is included alongside the license.
+
+
+### Installing from GitHub Packages
+
+Configure the GitHub Packages NuGet source for your GitHub account, then install the package with:
+
+```sh
+dotnet add package Ez2LazerSkillAnalyzer --source github
+```
+
+GitHub Packages authentication is required for package restore. The package is uploaded automatically by the release workflow when a new `v*` release tag is pushed; the NuGet version omits the leading `v`.
