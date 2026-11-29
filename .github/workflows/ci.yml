@@ -1,0 +1,26 @@
+name: CI
+
+on:
+  push:
+    branches: [main]
+  pull_request:
+
+permissions:
+  contents: read
+
+jobs:
+  test:
+    runs-on: ubuntu-24.04
+    steps:
+      - uses: actions/checkout@v7
+      - uses: actions-rust-lang/setup-rust-toolchain@v2
+      - name: Check all test targets compile
+        run: cargo check --locked --tests
+      - name: Run library unit tests
+        run: cargo test --locked --lib
+      - name: Verify the published C ABI layout
+        run: cargo test --locked --test abi_layout
+      - name: Compile the public C and C++ header
+        run: |
+          cc -std=c11 -Wall -Werror -fsyntax-only tests/abi_header.c
+          c++ -std=c++17 -Wall -Werror -fsyntax-only tests/abi_header.cpp

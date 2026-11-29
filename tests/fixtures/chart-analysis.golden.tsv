@@ -1,0 +1,423 @@
+chart	4	RC
+csi	=1	chordjack	chordjack,jack,tech,handjack,jumpstream
+hit	chordjack	Chordjack	=1	=0.874	
+hit	jack	Jack	=1	=0.874	
+hit	tech	Tech	=0.772	=0.675	
+hit	handjack	Handjack	=0.688	=0.602	
+hit	jumpstream	Jumpstream	=0.652	=0.57	
+hit	speedjack	Speedjack	=0.431	=0.376	
+hit	quadstream	Quadstream	=0.377	=0.33	
+hit	dumpstream	Dumpstream	=0	=0	
+hit	ln_general	General	=0	=0	
+hit	handstream	Handstream	=0	=0	
+hit	ln_inverse	Inverse	=0	=0	
+hit	ln	LN	=0	=0	
+hit	stream	Stream	=0	=0	
+hit	ln_tech	Tech	=0	=0	
+csi	=1.5	chordjack	chordjack,jack,quadstream,tech,handjack
+hit	chordjack	Chordjack	=1	=0.874	
+hit	jack	Jack	=1	=0.874	
+hit	quadstream	Quadstream	=0.977	=0.854	
+hit	tech	Tech	=0.772	=0.675	
+hit	handjack	Handjack	=0.688	=0.602	
+hit	jumpstream	Jumpstream	=0.652	=0.57	
+hit	speedjack	Speedjack	=0.431	=0.376	
+hit	dumpstream	Dumpstream	=0	=0	
+hit	ln_general	General	=0	=0	
+hit	handstream	Handstream	=0	=0	
+hit	ln_inverse	Inverse	=0	=0	
+hit	ln	LN	=0	=0	
+hit	stream	Stream	=0	=0	
+hit	ln_tech	Tech	=0	=0	
+csi	=0.75	chordjack	chordjack,tech,handjack,jumpstream,jack
+hit	chordjack	Chordjack	=1	=0.874	
+hit	tech	Tech	=0.772	=0.675	
+hit	handjack	Handjack	=0.688	=0.602	
+hit	jumpstream	Jumpstream	=0.652	=0.57	
+hit	jack	Jack	=0.532	=0.465	
+hit	speedjack	Speedjack	=0.431	=0.376	
+hit	quadstream	Quadstream	=0.054	=0.047	
+hit	dumpstream	Dumpstream	=0	=0	
+hit	ln_general	General	=0	=0	
+hit	handstream	Handstream	=0	=0	
+hit	ln_inverse	Inverse	=0	=0	
+hit	ln	LN	=0	=0	
+hit	stream	Stream	=0	=0	
+hit	ln_tech	Tech	=0	=0	
+leo	Chordjacks Tech
+cluster	Jacks	~113BPM Mixed Chordjacks	=113	=18359	=1867110.3000000003
+cluster	Jacks	120BPM Chordjacks	=120	=1250	=135000
+key	bracket	=1.31
+key	chord	=7.1
+key	jack	=4.6
+key	delay	=3.93
+key	dump	=3.47
+chart	4	LN
+csi	=1	chordjack	chordjack,jack,ln,tech,handjack,ln_general
+hit	chordjack	Chordjack	=1	=0.874	
+hit	jack	Jack	=1	=0.874	
+hit	ln	LN	=1	=0.874	
+hit	tech	Tech	=0.772	=0.675	
+hit	handjack	Handjack	=0.688	=0.602	
+hit	jumpstream	Jumpstream	=0.652	=0.57	
+hit	ln_general	General	=0.581	=0.508	
+hit	speedjack	Speedjack	=0.431	=0.376	
+hit	quadstream	Quadstream	=0.377	=0.33	
+hit	dumpstream	Dumpstream	=0	=0	
+hit	handstream	Handstream	=0	=0	
+hit	ln_inverse	Inverse	=0	=0	
+hit	stream	Stream	=0	=0	
+hit	ln_tech	Tech	=0	=0	
+csi	=1.5	chordjack	chordjack,ln_general,jack,ln,quadstream
+hit	chordjack	Chordjack	=1	=0.874	
+hit	ln_general	General	=1	=0.874	
+hit	jack	Jack	=1	=0.874	
+hit	ln	LN	=1	=0.874	
+hit	quadstream	Quadstream	=0.977	=0.854	
+hit	tech	Tech	=0.772	=0.675	
+hit	handjack	Handjack	=0.688	=0.602	
+hit	jumpstream	Jumpstream	=0.652	=0.57	
+hit	speedjack	Speedjack	=0.431	=0.376	
+hit	dumpstream	Dumpstream	=0	=0	
+hit	handstream	Handstream	=0	=0	
+hit	ln_inverse	Inverse	=0	=0	
+hit	stream	Stream	=0	=0	
+hit	ln_tech	Tech	=0	=0	
+csi	=0.75	chordjack	chordjack,ln,tech,handjack,jumpstream,ln_general
+hit	chordjack	Chordjack	=1	=0.874	
+hit	ln	LN	=1	=0.874	
+hit	tech	Tech	=0.772	=0.675	
+hit	handjack	Handjack	=0.688	=0.602	
+hit	jumpstream	Jumpstream	=0.652	=0.57	
+hit	jack	Jack	=0.532	=0.465	
+hit	speedjack	Speedjack	=0.431	=0.376	
+hit	ln_general	General	=0.333	=0.291	
+hit	quadstream	Quadstream	=0.054	=0.047	
+hit	dumpstream	Dumpstream	=0	=0	
+hit	handstream	Handstream	=0	=0	
+hit	ln_inverse	Inverse	=0	=0	
+hit	stream	Stream	=0	=0	
+hit	ln_tech	Tech	=0	=0	
+leo	Jacky WC Tech
+cluster	Wildcard	~252BPM Mixed Jacky WC	=252	=58985	=9661743
+cluster	Coordination	~238BPM Mixed Shield	=238	=17029	=2593857.2800000003
+cluster	Coordination	367BPM Shield	=367	=6982	=2049915.2000000002
+cluster	Jacks	~214BPM Mixed Minijacks	=214	=9461	=1822188.5999999999
+cluster	Density	~236BPM Mixed JS Density	=236	=4295	=912258
+cluster	Coordination	239BPM Coordination	=239	=3504	=628092
+cluster	Density	239BPM Density	=239	=2259	=485910.9
+cluster	Density	319BPM Density	=319	=1150	=330165
+cluster	Jacks	1500BPM Minijacks	=1500	=34	=45900
+cluster	Jacks	239BPM Minijacks	=239	=124	=26672.4
+cluster	Wildcard	319BPM Wildcard	=319	=35	=11165
+key	bracket	=1.31
+key	chord	=7.1
+key	jack	=4.6
+key	delay	=3.93
+key	dump	=3.47
+chart	6	RC
+csi	=1	chordjack	chordjack,jack,tech
+hit	chordjack	Chordjack	=1	=0.874	
+hit	jack	Jack	=1	=0.874	
+hit	tech	Tech	=0.732	=0.64	
+hit	bracket	Bracket	=0	=0	
+hit	chordstream	Chordstream	=0	=0	
+hit	delay	Delay	=0	=0	
+hit	ln	LN	=0	=0	
+csi	=1.5	chordjack	chordjack,jack,tech
+hit	chordjack	Chordjack	=1	=0.874	
+hit	jack	Jack	=1	=0.874	
+hit	tech	Tech	=0.732	=0.64	
+hit	bracket	Bracket	=0	=0	
+hit	chordstream	Chordstream	=0	=0	
+hit	delay	Delay	=0	=0	
+hit	ln	LN	=0	=0	
+csi	=0.75	chordjack	chordjack,jack,tech
+hit	chordjack	Chordjack	=1	=0.874	
+hit	jack	Jack	=1	=0.874	
+hit	tech	Tech	=0.732	=0.64	
+hit	bracket	Bracket	=0	=0	
+hit	chordstream	Chordstream	=0	=0	
+hit	delay	Delay	=0	=0	
+hit	ln	LN	=0	=0	
+leo	Chordjacks Tech
+cluster	Jacks	~112BPM Mixed Chordjacks	=112	=17563	=1770350.4000000001
+cluster	Jacks	120BPM Chordjacks	=120	=1250	=135000
+key	bracket	=1.79
+key	chord	=6.9
+key	jack	=3.83
+key	delay	=3.88
+key	dump	=3.93
+chart	6	LN
+csi	=1	ln	ln,chordjack,jack
+hit	ln	LN	=1	=0.874	
+hit	chordjack	Chordjack	=0.238	=0.208	
+hit	jack	Jack	=0.238	=0.208	
+hit	tech	Tech	=0.174	=0.153	
+hit	bracket	Bracket	=0	=0	
+hit	chordstream	Chordstream	=0	=0	
+hit	delay	Delay	=0	=0	
+csi	=1.5	ln	ln,chordjack,jack
+hit	ln	LN	=1	=0.874	
+hit	chordjack	Chordjack	=0.238	=0.208	
+hit	jack	Jack	=0.238	=0.208	
+hit	tech	Tech	=0.174	=0.153	
+hit	bracket	Bracket	=0	=0	
+hit	chordstream	Chordstream	=0	=0	
+hit	delay	Delay	=0	=0	
+csi	=0.75	ln	ln,chordjack,jack
+hit	ln	LN	=1	=0.874	
+hit	chordjack	Chordjack	=0.238	=0.208	
+hit	jack	Jack	=0.238	=0.208	
+hit	tech	Tech	=0.174	=0.153	
+hit	bracket	Bracket	=0	=0	
+hit	chordstream	Chordstream	=0	=0	
+hit	delay	Delay	=0	=0	
+leo	Jacky WC Tech
+cluster	Wildcard	~251BPM Mixed Jacky WC	=251	=58580	=9557327
+cluster	Coordination	~218BPM Mixed Shield	=218	=15165	=2115820.8000000003
+cluster	Coordination	367BPM Shield	=367	=6987	=2051383.2000000002
+cluster	Jacks	~214BPM Mixed Minijacks	=214	=9461	=1822188.5999999999
+cluster	Coordination	970BPM Coordination	=970	=1870	=1360425
+cluster	Density	~196BPM Mixed LCS Density	=196	=3470	=612108
+cluster	Density	239BPM Density	=239	=2259	=485910.9
+cluster	Density	120BPM LCS Density	=120	=2625	=283500
+cluster	Jacks	239BPM Minijacks	=239	=124	=26672.4
+cluster	Wildcard	319BPM Wildcard	=319	=35	=11165
+key	bracket	=1.79
+key	chord	=6.9
+key	jack	=3.83
+key	delay	=3.88
+key	dump	=3.93
+chart	7	RC
+csi	=1	delay	delay,tech,chordstream
+hit	delay	Delay	=0.933	=0.816	
+hit	tech	Tech	=0.798	=0.698	
+hit	chordstream	Chordstream	=0.211	=0.184	
+hit	jack	Jack	=0.008	=0.007	
+hit	bracket	Bracket	=0	=0	
+hit	chordjack	Chordjack	=0	=0	
+hit	ln_general	General	=0	=0	
+hit	ln_inverse	Inverse	=0	=0	
+hit	ln	LN	=0	=0	
+hit	ln_release_pattern	Release	=0	=0	
+hit	ln_tech	Tech	=0	=0	
+csi	=1.5	delay	delay,tech
+hit	delay	Delay	=0.933	=0.816	
+hit	tech	Tech	=0.798	=0.698	
+hit	jack	Jack	=0.045	=0.039	
+hit	bracket	Bracket	=0	=0	
+hit	chordjack	Chordjack	=0	=0	
+hit	chordstream	Chordstream	=0	=0	
+hit	ln_general	General	=0	=0	
+hit	ln_inverse	Inverse	=0	=0	
+hit	ln	LN	=0	=0	
+hit	ln_release_pattern	Release	=0	=0	
+hit	ln_tech	Tech	=0	=0	
+csi	=0.75	delay	delay,tech,chordstream
+hit	delay	Delay	=0.933	=0.816	
+hit	tech	Tech	=0.798	=0.698	
+hit	chordstream	Chordstream	=0.475	=0.416	
+hit	jack	Jack	=0.008	=0.007	
+hit	bracket	Bracket	=0	=0	
+hit	chordjack	Chordjack	=0	=0	
+hit	ln_general	General	=0	=0	
+hit	ln_inverse	Inverse	=0	=0	
+hit	ln	LN	=0	=0	
+hit	ln_release_pattern	Release	=0	=0	
+hit	ln_tech	Tech	=0	=0	
+leo	Light Chordstream Tech
+cluster	Chordstream	~103BPM Mixed Light Chordstream	=103	=32780	=2194621
+key	bracket	=1.15
+key	chord	=7.36
+key	jack	=1.76
+key	delay	=4.7
+key	dump	=3.3
+chart	7	LN
+csi	=1	ln_release_pattern	ln_release_pattern,ln
+hit	ln_release_pattern	Release	=0.903	=0.79	
+hit	ln	LN	=0.62	=0.542	
+hit	tech	Tech	=0.19	=0.166	
+hit	chordstream	Chordstream	=0.05	=0.044	
+hit	jack	Jack	=0.002	=0.002	
+hit	bracket	Bracket	=0	=0	
+hit	chordjack	Chordjack	=0	=0	
+hit	delay	Delay	=0	=0	
+hit	ln_general	General	=0	=0	
+hit	ln_inverse	Inverse	=0	=0	
+hit	ln_tech	Tech	=0	=0	
+csi	=1.5	ln_release_pattern	ln_release_pattern,ln
+hit	ln_release_pattern	Release	=0.846	=0.74	
+hit	ln	LN	=0.62	=0.542	
+hit	tech	Tech	=0.19	=0.166	
+hit	jack	Jack	=0.011	=0.009	
+hit	bracket	Bracket	=0	=0	
+hit	chordjack	Chordjack	=0	=0	
+hit	chordstream	Chordstream	=0	=0	
+hit	delay	Delay	=0	=0	
+hit	ln_general	General	=0	=0	
+hit	ln_inverse	Inverse	=0	=0	
+hit	ln_tech	Tech	=0	=0	
+csi	=0.75	ln_release_pattern	ln_release_pattern,ln
+hit	ln_release_pattern	Release	=0.903	=0.79	
+hit	ln	LN	=0.62	=0.542	
+hit	tech	Tech	=0.19	=0.166	
+hit	chordstream	Chordstream	=0.113	=0.099	
+hit	jack	Jack	=0.002	=0.002	
+hit	bracket	Bracket	=0	=0	
+hit	chordjack	Chordjack	=0	=0	
+hit	delay	Delay	=0	=0	
+hit	ln_general	General	=0	=0	
+hit	ln_inverse	Inverse	=0	=0	
+hit	ln_tech	Tech	=0	=0	
+leo	Speedy WC Tech
+cluster	Wildcard	~272BPM Mixed Speedy WC	=272	=28516	=3490358.4000000004
+cluster	Chordstream	~231BPM Mixed Dense Chordstream	=231	=16695	=2506754.25
+cluster	Coordination	366BPM Coordination	=366	=6661	=1828444.5
+cluster	Density	~198BPM Mixed LCS Density	=198	=7212	=1285178.4000000001
+cluster	Coordination	~211BPM Mixed Release	=211	=20858	=1056249.12
+cluster	Coordination	239BPM Coordination	=239	=3382	=606223.5
+cluster	Density	239BPM Density	=239	=1759	=378360.9
+cluster	Density	319BPM Density	=319	=1017	=291980.7
+cluster	Wildcard	319BPM Wildcard	=319	=664	=211816
+key	bracket	=1.15
+key	chord	=7.36
+key	jack	=1.76
+key	delay	=4.7
+key	dump	=3.3
+chart	8	RC
+csi	=1	delay	delay,tech,chordstream
+hit	delay	Delay	=0.933	=0.816	
+hit	tech	Tech	=0.636	=0.556	
+hit	chordstream	Chordstream	=0.451	=0.394	
+hit	bracket	Bracket	=0	=0	
+hit	chordjack	Chordjack	=0	=0	
+hit	jack	Jack	=0	=0	
+hit	ln	LN	=0	=0	
+csi	=1.5	delay	delay,tech
+hit	delay	Delay	=0.933	=0.816	
+hit	tech	Tech	=0.636	=0.556	
+hit	chordstream	Chordstream	=0.042	=0.036	
+hit	bracket	Bracket	=0	=0	
+hit	chordjack	Chordjack	=0	=0	
+hit	jack	Jack	=0	=0	
+hit	ln	LN	=0	=0	
+csi	=0.75	delay	delay,tech,chordstream
+hit	delay	Delay	=0.933	=0.816	
+hit	tech	Tech	=0.636	=0.556	
+hit	chordstream	Chordstream	=0.577	=0.504	
+hit	bracket	Bracket	=0	=0	
+hit	chordjack	Chordjack	=0	=0	
+hit	jack	Jack	=0	=0	
+hit	ln	LN	=0	=0	
+leo	Dense Chordstream Tech
+cluster	Chordstream	~104BPM Mixed Dense Chordstream	=104	=65118	=4401976.800000001
+key	bracket	=0.95
+key	chord	=7.44
+key	jack	=1.5
+key	delay	=4.73
+key	dump	=3.75
+chart	8	LN
+csi	=1	ln	ln
+hit	ln	LN	=1	=0.874	
+hit	tech	Tech	=0.151	=0.132	
+hit	chordstream	Chordstream	=0.107	=0.094	
+hit	bracket	Bracket	=0	=0	
+hit	chordjack	Chordjack	=0	=0	
+hit	delay	Delay	=0	=0	
+hit	jack	Jack	=0	=0	
+csi	=1.5	ln	ln
+hit	ln	LN	=1	=0.874	
+hit	tech	Tech	=0.151	=0.132	
+hit	chordstream	Chordstream	=0.01	=0.009	
+hit	bracket	Bracket	=0	=0	
+hit	chordjack	Chordjack	=0	=0	
+hit	delay	Delay	=0	=0	
+hit	jack	Jack	=0	=0	
+csi	=0.75	ln	ln
+hit	ln	LN	=1	=0.874	
+hit	tech	Tech	=0.151	=0.132	
+hit	chordstream	Chordstream	=0.137	=0.12	
+hit	bracket	Bracket	=0	=0	
+hit	chordjack	Chordjack	=0	=0	
+hit	delay	Delay	=0	=0	
+hit	jack	Jack	=0	=0	
+leo	Speedy WC Tech
+cluster	Wildcard	~266BPM Mixed Speedy WC	=266	=30034	=3595069.8000000003
+cluster	Chordstream	~234BPM Mixed Dense Chordstream	=234	=19330	=2940093
+cluster	Coordination	366BPM Coordination	=366	=6861	=1883344.5
+cluster	Density	~203BPM Mixed LCS Density	=203	=6692	=1222628.4000000001
+cluster	Coordination	~209BPM Mixed Release	=209	=18989	=952488.2399999999
+cluster	Coordination	482BPM Coordination	=482	=1848	=668052
+cluster	Density	239BPM Density	=239	=1759	=378360.9
+cluster	Density	319BPM Density	=319	=1142	=327868.2
+cluster	Wildcard	319BPM Wildcard	=319	=835	=266365
+key	bracket	=0.95
+key	chord	=7.44
+key	jack	=1.5
+key	delay	=4.73
+key	dump	=3.75
+chart	9	RC
+csi	=1	chordjack	chordjack,chordstream
+hit	chordjack	Chordjack	=1	=0.874	
+hit	chordstream	Chordstream	=0.991	=0.866	
+hit	tech	Tech	=0.187	=0.164	
+hit	ln	LN	=0	=0	
+hit	stream	Stream	=0	=0	
+csi	=1.5	chordjack	chordjack,chordstream
+hit	chordjack	Chordjack	=1	=0.874	
+hit	chordstream	Chordstream	=1	=0.874	
+hit	tech	Tech	=0.187	=0.164	
+hit	ln	LN	=0	=0	
+hit	stream	Stream	=0	=0	
+csi	=0.75	chordjack	chordjack,chordstream
+hit	chordjack	Chordjack	=1	=0.874	
+hit	chordstream	Chordstream	=0.609	=0.533	
+hit	tech	Tech	=0.187	=0.164	
+hit	ln	LN	=0	=0	
+hit	stream	Stream	=0	=0	
+leo	Chordjacks Tech
+cluster	Jacks	~116BPM Mixed Chordjacks	=116	=9641	=1006520.3999999999
+cluster	Chordstream	~94BPM Mixed Dense Chordstream	=94	=5078	=310265.80000000005
+cluster	Jacks	120BPM Chordjacks	=120	=750	=81000
+key	bracket	=1.49
+key	chord	=7.04
+key	jack	=1.61
+key	delay	=3.69
+key	dump	=3.84
+chart	9	LN
+csi	=1	chordjack	chordjack,ln,chordstream
+hit	chordjack	Chordjack	=1	=0.874	
+hit	ln	LN	=1	=0.874	
+hit	chordstream	Chordstream	=0.991	=0.866	
+hit	tech	Tech	=0.187	=0.164	
+hit	stream	Stream	=0	=0	
+csi	=1.5	chordjack	chordjack,chordstream,ln
+hit	chordjack	Chordjack	=1	=0.874	
+hit	chordstream	Chordstream	=1	=0.874	
+hit	ln	LN	=1	=0.874	
+hit	tech	Tech	=0.187	=0.164	
+hit	stream	Stream	=0	=0	
+csi	=0.75	chordjack	chordjack,ln,chordstream
+hit	chordjack	Chordjack	=1	=0.874	
+hit	ln	LN	=1	=0.874	
+hit	chordstream	Chordstream	=0.609	=0.533	
+hit	tech	Tech	=0.187	=0.164	
+hit	stream	Stream	=0	=0	
+leo	Jacky WC Tech
+cluster	Wildcard	~253BPM Mixed Jacky WC	=253	=54892	=9026989.4
+cluster	Coordination	366BPM Coordination	=366	=6943	=1905853.5
+cluster	Density	~199BPM Mixed LCS Density	=199	=7212	=1291669.2
+cluster	Jacks	~208BPM Mixed Minijacks	=208	=5946	=1113091.2000000002
+cluster	Coordination	~225BPM Mixed Release	=225	=15624	=843696
+cluster	Coordination	239BPM Coordination	=239	=3563	=638667.75
+cluster	Chordstream	~223BPM Mixed Dense Chordstream	=223	=2888	=418615.60000000003
+cluster	Density	239BPM Density	=239	=1759	=378360.9
+cluster	Density	319BPM Density	=319	=1017	=291980.7
+cluster	Wildcard	319BPM Wildcard	=319	=280	=89320
+cluster	Jacks	239BPM Minijacks	=239	=124	=26672.4
+key	bracket	=1.49
+key	chord	=7.04
+key	jack	=1.61
+key	delay	=3.69
+key	dump	=3.84

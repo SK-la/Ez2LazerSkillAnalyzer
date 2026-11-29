@@ -1,0 +1,23 @@
+<Project Sdk="Microsoft.NET.Sdk">
+  <PropertyGroup>
+    <OutputType>Exe</OutputType>
+    <TargetFramework>net10.0</TargetFramework>
+    <Nullable>enable</Nullable>
+    <LangVersion>15.0</LangVersion>
+    <EnableDefaultCompileItems>false</EnableDefaultCompileItems>
+    <NoWarn>CS8600;CS8604;CS0649</NoWarn>
+    <Skills>$(Ez2LazerRoot)/osu.Game/EzOsuGame/Skills</Skills>
+    <SkillTag>$(Skills)/SkillTag</SkillTag>
+  </PropertyGroup>
+  <ItemGroup>
+    <Compile Include="$(Ez2LazerRoot)/osu.Game/Extensions/CollectionExtensions.cs" />
+    <Compile Include="$(Skills)/LeoBlack/*.cs" />
+    <Compile Include="$(Ez2LazerRoot)/osu.Game/EzOsuGame/Analysis/EzRadarChartData.cs" />
+    <Compile Include="$(Skills)/EzSkillMetaAttribute.cs;$(Skills)/EzSkillChip.cs" />
+    <Compile Include="$(SkillTag)/EzManiaNote.cs;$(SkillTag)/EzChartFeature*.cs;$(SkillTag)/EzPatternAnalyzer.cs;$(SkillTag)/EzManiaRCAxis.cs;$(SkillTag)/EzManiaLNAxis.cs" />
+    <Compile Include="$(SkillTag)/KeyPattern/EzManiaKeyPattern*.cs" />
+    <Compile Include="Localisation.cs;Program.cs" />
+    <Compile Include="$(SkillTag)/EzKeyPatternAxis.cs" />
+    <Compile Include="$(SkillTag)/EzPatternTagRules.cs" />
+  </ItemGroup>
+</Project>
