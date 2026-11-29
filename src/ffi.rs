@@ -79,7 +79,7 @@ impl EzSrConfig {
 /// `out` to one writable `EzSrResult`. All three must be non-null.
 #[allow(unsafe_code)]
 #[unsafe(no_mangle)]
-pub unsafe extern "C" fn ez_sr_calculate(
+pub unsafe extern "C" fn ez_calculate_sr(
     notes: *const EzSrNote,
     count: usize,
     key_count: i32,
@@ -139,16 +139,16 @@ pub unsafe extern "C" fn ez_sr_calculate(
 /// Lets the host read the table it should pass, so the two sides cannot disagree about it. The returned slice is
 /// static and valid for the process lifetime.
 #[unsafe(no_mangle)]
-pub extern "C" fn ez_sr_cross_matrix(key_count: i32) -> *const f64 {
+pub extern "C" fn ez_get_sr_cross_matrix(key_count: i32) -> *const f64 {
     match CrossMatrixProvider::get_matrix(key_count) {
         Some(matrix) => matrix.as_ptr(),
         None => std::ptr::null(),
     }
 }
 
-/// Length of the table `ez_sr_cross_matrix` returns for `key_count`, or 0 when unsupported.
+/// Length of the table `ez_get_sr_cross_matrix` returns for `key_count`, or 0 when unsupported.
 #[unsafe(no_mangle)]
-pub extern "C" fn ez_sr_cross_matrix_len(key_count: i32) -> usize {
+pub extern "C" fn ez_get_sr_cross_matrix_length(key_count: i32) -> usize {
     CrossMatrixProvider::get_matrix(key_count).map(|m| m.len()).unwrap_or(0)
 }
 

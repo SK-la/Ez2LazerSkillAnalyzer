@@ -53,7 +53,7 @@ fn call(notes: &[EzSrNote], keys: i32, od: f64) -> (i32, EzSrResult) {
     let mut out = EzSrResult { sr: 0.0, components: [0.0; COMPONENT_COUNT], component_count: 0 };
 
     let code = unsafe {
-        ez_sr_calculate(
+        ez_calculate_sr(
             notes.as_ptr(),
             notes.len(),
             keys,
@@ -110,7 +110,7 @@ fn unsupported_input_is_reported_without_touching_output() {
     let mut out = EzSrResult { sr: 7.0, components: [7.0; COMPONENT_COUNT], component_count: 9 };
 
     let code = unsafe {
-        ez_sr_calculate(
+        ez_calculate_sr(
             notes.as_ptr(),
             notes.len(),
             19,
@@ -171,13 +171,13 @@ fn the_cross_matrix_argument_is_actually_used() {
     let config = EzSrConfig { rescale_threshold: 8.0, ln_multiplier: 5.5 };
 
     let base = unsafe {
-        ez_sr_calculate(notes.as_ptr(), notes.len(), 4, 8.0, normal.as_ptr(), config, &mut out)
+        ez_calculate_sr(notes.as_ptr(), notes.len(), 4, 8.0, normal.as_ptr(), config, &mut out)
     };
     assert_eq!(base, EZ_SR_OK);
     let base_sr = out.sr;
 
     let flat_code = unsafe {
-        ez_sr_calculate(notes.as_ptr(), notes.len(), 4, 8.0, flat.as_ptr(), config, &mut out)
+        ez_calculate_sr(notes.as_ptr(), notes.len(), 4, 8.0, flat.as_ptr(), config, &mut out)
     };
     assert_eq!(flat_code, EZ_SR_OK);
     let flat_sr = out.sr;
@@ -197,7 +197,7 @@ fn negative_cross_coefficient_is_rejected() {
     let mut out = EzSrResult { sr: 0.0, components: [0.0; COMPONENT_COUNT], component_count: 0 };
 
     let code = unsafe {
-        ez_sr_calculate(
+        ez_calculate_sr(
             notes.as_ptr(),
             notes.len(),
             4,
@@ -249,11 +249,11 @@ fn tunables_change_the_rating() {
     let mut legacy = EzSrResult { sr: 0.0, components: [0.0; COMPONENT_COUNT], component_count: 0 };
 
     unsafe {
-        ez_sr_calculate(
+        ez_calculate_sr(
             notes.as_ptr(), notes.len(), 4, 8.0, cross.as_ptr(),
             EzSrConfig { rescale_threshold: 8.0, ln_multiplier: 5.5 }, &mut ez,
         );
-        ez_sr_calculate(
+        ez_calculate_sr(
             notes.as_ptr(), notes.len(), 4, 8.0, cross.as_ptr(),
             EzSrConfig { rescale_threshold: 9.0, ln_multiplier: 6.0 }, &mut legacy,
         );
@@ -279,7 +279,7 @@ fn each_coefficient_is_independent_and_monotonic() {
     let rate_with = |threshold: f64, ln: f64| -> f64 {
         let mut out = EzSrResult { sr: 0.0, components: [0.0; COMPONENT_COUNT], component_count: 0 };
         let code = unsafe {
-            ez_sr_calculate(
+            ez_calculate_sr(
                 notes.as_ptr(), notes.len(), 4, 8.0, cross.as_ptr(),
                 EzSrConfig { rescale_threshold: threshold, ln_multiplier: ln }, &mut out,
             )
@@ -325,7 +325,7 @@ fn mod_range_is_honoured() {
         for ln in [2.0, 4.5, 5.5, 6.0, 8.0] {
             let mut out = EzSrResult { sr: 0.0, components: [0.0; COMPONENT_COUNT], component_count: 0 };
             let code = unsafe {
-                ez_sr_calculate(
+                ez_calculate_sr(
                     notes.as_ptr(), notes.len(), 7, 8.0, cross.as_ptr(),
                     EzSrConfig { rescale_threshold: threshold, ln_multiplier: ln }, &mut out,
                 )
@@ -346,7 +346,7 @@ fn invalid_coefficients_fall_back() {
     let rate_with = |config: EzSrConfig| -> f64 {
         let mut out = EzSrResult { sr: 0.0, components: [0.0; COMPONENT_COUNT], component_count: 0 };
         let code = unsafe {
-            ez_sr_calculate(notes.as_ptr(), notes.len(), 4, 8.0, cross.as_ptr(), config, &mut out)
+            ez_calculate_sr(notes.as_ptr(), notes.len(), 4, 8.0, cross.as_ptr(), config, &mut out)
         };
         assert_eq!(code, EZ_SR_OK);
         out.sr
@@ -403,13 +403,13 @@ fn direct_entry_matches_the_abi() {
 #[test]
 fn cross_matrix_is_readable_from_the_host() {
     for keys in 1..=18 {
-        let len = ez_sr_cross_matrix_len(keys);
+        let len = ez_get_sr_cross_matrix_length(keys);
         assert_eq!(len, (keys + 1) as usize);
-        assert!(!ez_sr_cross_matrix(keys).is_null());
+        assert!(!ez_get_sr_cross_matrix(keys).is_null());
     }
 
-    assert_eq!(ez_sr_cross_matrix_len(0), 0);
-    assert!(ez_sr_cross_matrix(19).is_null());
+    assert_eq!(ez_get_sr_cross_matrix_length(0), 0);
+    assert!(ez_get_sr_cross_matrix(19).is_null());
 }
 
 #[test]

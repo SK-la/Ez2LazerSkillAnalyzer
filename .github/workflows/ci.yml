@@ -14,6 +14,11 @@ jobs:
     steps:
       - uses: actions/checkout@v7
       - uses: actions-rust-lang/setup-rust-toolchain@v2
+        with:
+          target: x86_64-unknown-linux-gnu
+      - uses: actions/setup-dotnet@v6
+        with:
+          dotnet-version: 11.0.x
       - name: Check all test targets compile
         run: cargo check --locked --tests
       - name: Run library unit tests
@@ -24,3 +29,15 @@ jobs:
         run: |
           cc -std=c11 -Wall -Werror -fsyntax-only tests/abi_header.c
           c++ -std=c++17 -Wall -Werror -fsyntax-only tests/abi_header.cpp
+      - name: Build native library and stage NuGet runtime asset
+        run: |
+          cargo build --locked --release --target x86_64-unknown-linux-gnu
+          python scripts/package_release.py --target x86_64-unknown-linux-gnu --version ci
+      - name: Exercise the C# P/Invoke bindings
+        env:
+          LD_LIBRARY_PATH: ${{ github.workspace }}/target/x86_64-unknown-linux-gnu/release
+        run: dotnet run --project dotnet/InteropSmoke/InteropSmoke.csproj --configuration Release
+      - name: Pack and verify the NuGet package
+        run: |
+          dotnet pack dotnet/Ez2LazerSkillAnalyzer/Ez2LazerSkillAnalyzer.csproj --configuration Release --output dist/nuget-check -p:Version=0.0.0-ci
+          python scripts/verify_nuget_package.py --package dist/nuget-check/Ez2LazerSkillAnalyzer.0.0.0-ci.nupkg --rid linux-x64

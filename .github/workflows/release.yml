@@ -1,4 +1,4 @@
-name: Release native libraries
+name: Release native libraries and NuGet package
 
 on:
   push:
@@ -35,7 +35,7 @@ jobs:
           cargo test --locked --test abi_layout --target ${{ matrix.target }}
       - name: Build native library
         run: cargo build --locked --release --target ${{ matrix.target }}
-      - name: Package library and notices
+      - name: Package native library and stage NuGet asset
         run: python scripts/package_release.py --target "${{ matrix.target }}" --version "${{ github.ref_name }}"
       - uses: actions/upload-artifact@v7
         with:
@@ -43,6 +43,7 @@ jobs:
           path: |
             dist/*.zip
             dist/*.sha256
+            dist/nuget-assets/**
           if-no-files-found: error
           retention-days: 7
 
@@ -51,14 +52,43 @@ jobs:
     runs-on: ubuntu-24.04
     permissions:
       contents: write
+      packages: write
     steps:
       - uses: actions/checkout@v7
+      - uses: actions/setup-dotnet@v6
+        with:
+          dotnet-version: 11.0.x
       - uses: actions/download-artifact@v8
         with:
           pattern: release-*
           path: release-assets
           merge-multiple: true
+      - name: Pack NuGet package
+        env:
+          RELEASE_TAG: ${{ github.ref_name }}
+        run: |
+          package_version="${RELEASE_TAG#v}"
+          if [[ "$package_version" == "$RELEASE_TAG" ]]; then
+            echo "Release tag must begin with v: $RELEASE_TAG" >&2
+            exit 1
+          fi
+          dotnet pack dotnet/Ez2LazerSkillAnalyzer/Ez2LazerSkillAnalyzer.csproj \
+            --configuration Release \
+            --output nuget-package \
+            -p:Version="$package_version" \
+            -p:NativeAssetsRoot="$GITHUB_WORKSPACE/release-assets/nuget-assets"
+          python scripts/verify_nuget_package.py --package "nuget-package/Ez2LazerSkillAnalyzer.$package_version.nupkg" --all-platforms
+      - name: Publish to GitHub Packages
+        env:
+          GITHUB_TOKEN: ${{ github.token }}
+        run: |
+          dotnet nuget add source "https://nuget.pkg.github.com/${GITHUB_REPOSITORY_OWNER}/index.json" \
+            --name github \
+            --username "$GITHUB_ACTOR" \
+            --password "$GITHUB_TOKEN" \
+            --store-password-in-clear-text
+          dotnet nuget push nuget-package/*.nupkg --api-key "$GITHUB_TOKEN" --source github --skip-duplicate
       - name: Publish GitHub release
         env:
           GH_TOKEN: ${{ github.token }}
-        run: gh release create "$GITHUB_REF_NAME" release-assets/*.zip release-assets/*.sha256 --verify-tag --generate-notes
+        run: gh release create "$GITHUB_REF_NAME" release-assets/*.zip release-assets/*.sha256 nuget-package/*.nupkg --verify-tag --generate-notes

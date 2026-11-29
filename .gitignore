@@ -24,3 +24,6 @@ rustc-ice-*.txt
 /dist/
 __pycache__/
 *.py[cod]
+# .NET build outputs
+**/bin/
+**/obj/

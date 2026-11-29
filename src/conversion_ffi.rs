@@ -20,7 +20,7 @@ pub const CONVERSION_CALCULATION_FAILED: i32 = -4;
 /// Ruleset IDs match `.osu` / Ez2Lazer IDs: Standard=0, Taiko=1, Catch=2, Mania=3.
 #[repr(C)]
 #[derive(Clone, Copy, Debug, Default, PartialEq)]
-pub struct EzTargetChartDifficultyV1 {
+pub struct EzTargetChartDifficulty {
     pub star_rating: f64,
     pub max_combo: i32,
     pub source_ruleset_id: i32,
@@ -35,14 +35,14 @@ pub struct EzTargetChartDifficultyV1 {
 ///
 /// # Safety
 /// `input` must point to `length` initialized readable bytes and `out` must be an aligned writable
-/// [`EzTargetChartDifficultyV1`]. The buffers must not overlap or be concurrently modified.
+/// [`EzTargetChartDifficulty`]. The buffers must not overlap or be concurrently modified.
 #[unsafe(no_mangle)]
-pub unsafe extern "C" fn ez_chart_difficulty_for_ruleset_from_bytes_v1(
+pub unsafe extern "C" fn ez_calculate_chart_difficulty_for_ruleset(
     input: *const u8,
     length: usize,
     target_ruleset_id: i32,
     clock_rate: f64,
-    out: *mut EzTargetChartDifficultyV1,
+    out: *mut EzTargetChartDifficulty,
 ) -> i32 {
     if input.is_null()
         || out.is_null()
@@ -75,7 +75,7 @@ pub unsafe extern "C" fn ez_chart_difficulty_for_ruleset_from_bytes_v1(
     let result = match target {
         GameMode::Standard => OsuDifficultyCalculator
             .calculate(&beatmap, mods)
-            .map(|attrs| EzTargetChartDifficultyV1 {
+            .map(|attrs| EzTargetChartDifficulty {
                 star_rating: attrs.star_rating(),
                 max_combo: attrs.max_combo(),
                 source_ruleset_id: beatmap.mode as i32,
@@ -83,7 +83,7 @@ pub unsafe extern "C" fn ez_chart_difficulty_for_ruleset_from_bytes_v1(
             }),
         GameMode::Taiko => TaikoBeatmapDifficultyCalculator
             .calculate(&beatmap, mods)
-            .map(|attrs| EzTargetChartDifficultyV1 {
+            .map(|attrs| EzTargetChartDifficulty {
                 star_rating: attrs.star_rating(),
                 max_combo: attrs.max_combo(),
                 source_ruleset_id: beatmap.mode as i32,
@@ -91,7 +91,7 @@ pub unsafe extern "C" fn ez_chart_difficulty_for_ruleset_from_bytes_v1(
             }),
         GameMode::Catch => CatchDifficultyCalculator
             .calculate(&beatmap, mods)
-            .map(|attrs| EzTargetChartDifficultyV1 {
+            .map(|attrs| EzTargetChartDifficulty {
                 star_rating: attrs.star_rating(),
                 max_combo: attrs.max_combo(),
                 source_ruleset_id: beatmap.mode as i32,
@@ -99,7 +99,7 @@ pub unsafe extern "C" fn ez_chart_difficulty_for_ruleset_from_bytes_v1(
             }),
         GameMode::Mania => ManiaDifficultyCalculator
             .calculate(&beatmap, mods)
-            .map(|attrs| EzTargetChartDifficultyV1 {
+            .map(|attrs| EzTargetChartDifficulty {
                 star_rating: attrs.star_rating(),
                 max_combo: attrs.max_combo(),
                 source_ruleset_id: beatmap.mode as i32,
@@ -124,15 +124,15 @@ pub unsafe extern "C" fn ez_chart_difficulty_for_ruleset_from_bytes_v1(
 mod tests {
     use super::*;
 
-    fn calculate(bytes: &[u8], target: GameMode) -> (i32, EzTargetChartDifficultyV1) {
-        let mut result = EzTargetChartDifficultyV1 {
+    fn calculate(bytes: &[u8], target: GameMode) -> (i32, EzTargetChartDifficulty) {
+        let mut result = EzTargetChartDifficulty {
             star_rating: -123.0,
             max_combo: -123,
             source_ruleset_id: -123,
             target_ruleset_id: -123,
         };
         let status = unsafe {
-            ez_chart_difficulty_for_ruleset_from_bytes_v1(
+            ez_calculate_chart_difficulty_for_ruleset(
                 bytes.as_ptr(),
                 bytes.len(),
                 target as i32,
@@ -171,7 +171,7 @@ mod tests {
     #[test]
     fn rejects_unsupported_sources_and_leaves_output_untouched() {
         let taiko = b"osu file format v14\n[General]\nMode:1\n[Difficulty]\nCircleSize:4\n[HitObjects]\n64,192,1000,1,0\n";
-        let mut output = EzTargetChartDifficultyV1 {
+        let mut output = EzTargetChartDifficulty {
             star_rating: 7.0,
             max_combo: 123,
             source_ruleset_id: 42,
@@ -179,7 +179,7 @@ mod tests {
         };
         let before = output;
         let status = unsafe {
-            ez_chart_difficulty_for_ruleset_from_bytes_v1(
+            ez_calculate_chart_difficulty_for_ruleset(
                 taiko.as_ptr(),
                 taiko.len(),
                 GameMode::Standard as i32,
@@ -194,7 +194,7 @@ mod tests {
     #[test]
     fn validates_arguments_parse_errors_and_preserves_output() {
         let bytes = include_bytes!("../tests/fixtures/osu-diffcalc-test.osu");
-        let mut output = EzTargetChartDifficultyV1 {
+        let mut output = EzTargetChartDifficulty {
             star_rating: 7.0,
             max_combo: 123,
             source_ruleset_id: 42,
@@ -203,7 +203,7 @@ mod tests {
         let before = output;
 
         let null_input = unsafe {
-            ez_chart_difficulty_for_ruleset_from_bytes_v1(
+            ez_calculate_chart_difficulty_for_ruleset(
                 std::ptr::null(),
                 bytes.len(),
                 GameMode::Standard as i32,
@@ -215,7 +215,7 @@ mod tests {
         assert_eq!(output, before);
 
         let invalid_rate = unsafe {
-            ez_chart_difficulty_for_ruleset_from_bytes_v1(
+            ez_calculate_chart_difficulty_for_ruleset(
                 bytes.as_ptr(),
                 bytes.len(),
                 GameMode::Standard as i32,
@@ -227,7 +227,7 @@ mod tests {
         assert_eq!(output, before);
 
         let invalid_target = unsafe {
-            ez_chart_difficulty_for_ruleset_from_bytes_v1(
+            ez_calculate_chart_difficulty_for_ruleset(
                 bytes.as_ptr(),
                 bytes.len(),
                 5,
@@ -240,7 +240,7 @@ mod tests {
 
         let malformed = b"not a beatmap";
         let parse_error = unsafe {
-            ez_chart_difficulty_for_ruleset_from_bytes_v1(
+            ez_calculate_chart_difficulty_for_ruleset(
                 malformed.as_ptr(),
                 malformed.len(),
                 GameMode::Standard as i32,
@@ -252,7 +252,7 @@ mod tests {
         assert_eq!(output, before);
 
         let null_output = unsafe {
-            ez_chart_difficulty_for_ruleset_from_bytes_v1(
+            ez_calculate_chart_difficulty_for_ruleset(
                 bytes.as_ptr(),
                 bytes.len(),
                 GameMode::Standard as i32,

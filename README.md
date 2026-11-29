@@ -1,6 +1,6 @@
 # Ez2Lazer Skill Analyzer
 
-A standalone Rust library for osu! beatmap parsing, difficulty, performance, and chart-skill analysis. It accepts `.osu` bytes directly and exposes both a Rust API and a versioned C ABI for native hosts such as Ez2Lazer.
+A standalone Rust library for osu! beatmap parsing, difficulty, performance, and chart-skill analysis. It accepts `.osu` bytes directly and exposes both a Rust API and a C ABI for native hosts such as Ez2Lazer.
 
 This repository does not depend on the `LAsOsuBeatmapParser` project. Its parser and analyzer are implemented in Rust, and all runtime and test beatmap fixtures are stored here. The optional C# golden-regeneration project under `tests/reference` reads chart-analysis source from a separate `osu-osu_analysis` checkout; it is not required to build or use the library.
 
@@ -19,15 +19,15 @@ Chart analysis is split into typed passes and can be composed without serializat
 
 ## Native C ABI
 
-The C/C++ declarations and compile-time layout checks are in [`include/ez2lazer_skill_analyzer.h`](include/ez2lazer_skill_analyzer.h). The versioned byte-input API is intended for game integration:
+The C/C++ declarations and compile-time layout checks are in [`include/ez2lazer_skill_analyzer.h`](include/ez2lazer_skill_analyzer.h). The byte-input API is intended for game integration:
 
-- `ez_chart_difficulty_from_bytes_v1` calculates the source ruleset difficulty.
-- `ez_chart_difficulty_for_ruleset_from_bytes_v1` calculates difficulty for a selected target ruleset.
-- `ez_score_performance_from_bytes_v1` calculates score performance from a fixed-layout score input.
-- `ez_mina_chart_axes_from_bytes_v1` and `ez_csi_chart_analysis_from_bytes_v1` expose Mania chart skills.
-- `ez_sr_calculate` accepts host-provided note data; `ez_sr_cross_matrix` exposes the matching coefficient table.
+- `ez_calculate_chart_difficulty` calculates the source ruleset difficulty.
+- `ez_calculate_chart_difficulty_for_ruleset` calculates difficulty for a selected target ruleset.
+- `ez_calculate_score_performance` calculates score performance from a fixed-layout score input.
+- `ez_calculate_mina_chart_axes` and `ez_analyze_csi_chart` expose Mania chart skills.
+- `ez_calculate_sr` accepts host-provided note data; `ez_get_sr_cross_matrix` exposes the matching coefficient table.
 
-All byte-input functions take a pointer and length, do not require JSON, and leave output structures untouched on failure. The older `calculate_sr_from_osu_file` export accepts UTF-8 path bytes and remains for compatibility; new callers should prefer the in-memory byte APIs.
+All byte-input functions take a pointer and length, do not require JSON, and leave output structures untouched on failure. The older `ez_calculate_sr_for_file` export accepts UTF-8 path bytes and remains for compatibility; new callers should prefer the in-memory byte APIs.
 
 ## Build and tests
 
@@ -50,3 +50,32 @@ The chart-analysis golden comparison currently captures an unresolved KeyPattern
 ## License
 
 This project is licensed under GNU GPL version 3 only; see [`LICENSE`](LICENSE). Third-party components retain their own license terms and notices. In particular, `resources/EzSkills/NOTICE.md` records the MinaCalc WASM provenance, patch, and MIT license. Existing ppy MIT source notices are retained with their source files.
+
+## C# NuGet package
+
+The `Ez2LazerSkillAnalyzer` NuGet package provides a thin .NET 11 binding over the native C ABI and carries the Windows x64, Linux x64, macOS Intel, and macOS Apple Silicon libraries. It is published to the `SK-la` GitHub Packages NuGet feed when a release tag is pushed.
+
+Beatmap calls accept a `ReadOnlySpan<byte>` containing UTF-8 `.osu` data. The wrapper pins that memory only for the native call; it does not turn the data into JSON or copy the beatmap buffer. When Ez2Lazer already has Mania note data, `SR` accepts a `ReadOnlySpan<SrNote>` and passes the note array directly to Rust.
+
+```csharp
+using Ez2LazerSkillAnalyzer;
+
+ReadOnlySpan<byte> beatmapBytes = beatmapFileBytes;
+ChartDifficulty difficulty = SkillAnalyzer.ChartDifficulty(beatmapBytes);
+
+ReadOnlySpan<SrNote> notes = parsedNotes;
+SrResult sr = SkillAnalyzer.SR(notes, keyCount: 4, od: 8);
+```
+
+CSI metrics are exposed in `CsiAnalysis.Metrics` using `CsiMetricIndex` for stable field names. The package contains the native runtime assets and loads the matching library through .NET P/Invoke. The C header and native binaries are included for hosts that call the ABI directly. Package metadata identifies this project as GPL-3.0-only; the MinaCalc notice is included alongside the license.
+
+
+### Installing from GitHub Packages
+
+Configure the GitHub Packages NuGet source for your GitHub account, then install the package with:
+
+```sh
+dotnet add package Ez2LazerSkillAnalyzer --source github
+```
+
+GitHub Packages authentication is required for package restore. The package is uploaded automatically by the release workflow when a new `v*` release tag is pushed; the NuGet version omits the leading `v`.

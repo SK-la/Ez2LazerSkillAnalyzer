@@ -1,9 +1,10 @@
 #!/usr/bin/env python3
-"""Package one native release artifact with the public C ABI and license notices."""
+"""Package one native library for GitHub releases and NuGet runtime assets."""
 
 import argparse
 import hashlib
 import re
+import shutil
 import zipfile
 from pathlib import Path
 
@@ -12,6 +13,12 @@ LIBRARIES = {
     "x86_64-unknown-linux-gnu": "librust_sr_calculator.so",
     "x86_64-apple-darwin": "librust_sr_calculator.dylib",
     "aarch64-apple-darwin": "librust_sr_calculator.dylib",
+}
+RIDS = {
+    "x86_64-pc-windows-msvc": "win-x64",
+    "x86_64-unknown-linux-gnu": "linux-x64",
+    "x86_64-apple-darwin": "osx-x64",
+    "aarch64-apple-darwin": "osx-arm64",
 }
 
 
@@ -25,16 +32,21 @@ def main() -> None:
         parser.error("version must be a simple release tag such as v1.0.0")
 
     root = Path(__file__).resolve().parents[1]
-    library = root / "target" / args.target / "release" / LIBRARIES[args.target]
+    library_name = LIBRARIES[args.target]
+    library = root / "target" / args.target / "release" / library_name
     if not library.is_file():
         parser.error(f"native library not found: {library}")
 
     dist = root / "dist"
     dist.mkdir(exist_ok=True)
+    rid_asset = dist / "nuget-assets" / "runtimes" / RIDS[args.target] / "native" / library_name
+    rid_asset.parent.mkdir(parents=True, exist_ok=True)
+    shutil.copy2(library, rid_asset)
+
     stem = f"Ez2LazerSkillAnalyzer-{args.version}-{args.target}"
     archive = dist / f"{stem}.zip"
     files = [
-        (library, LIBRARIES[args.target]),
+        (library, library_name),
         (root / "include" / "ez2lazer_skill_analyzer.h", "include/ez2lazer_skill_analyzer.h"),
         (root / "LICENSE", "LICENSE"),
         (root / "README.md", "README.md"),
@@ -53,6 +65,7 @@ def main() -> None:
     checksum.write_text(f"{digest}  {archive.name}\n", encoding="ascii")
     print(archive)
     print(checksum)
+    print(rid_asset)
 
 
 if __name__ == "__main__":

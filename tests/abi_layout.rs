@@ -1,10 +1,10 @@
 use std::mem::{align_of, offset_of, size_of};
 
 use rust_sr_calculator::analysis_ffi::{
-    EzChartDifficultyV1, EzCsiAnalysisV1, EzCsiPatternValueV1, EzMinaAxesV1, EzScoreInputV1,
-    EzScorePerformanceV1,
+    EzChartDifficulty, EzCsiAnalysis, EzCsiPatternValue, EzMinaAxes, EzScoreInput,
+    EzScorePerformance,
 };
-use rust_sr_calculator::conversion_ffi::EzTargetChartDifficultyV1;
+use rust_sr_calculator::conversion_ffi::EzTargetChartDifficulty;
 use rust_sr_calculator::ffi::{EzSrConfig, EzSrNote, EzSrResult};
 
 #[test]
@@ -14,56 +14,56 @@ fn exported_struct_layouts_match_the_published_c_abi() {
     assert_eq!((size_of::<EzSrConfig>(), align_of::<EzSrConfig>()), (16, 8));
     assert_eq!(
         (
-            size_of::<EzChartDifficultyV1>(),
-            align_of::<EzChartDifficultyV1>()
+            size_of::<EzChartDifficulty>(),
+            align_of::<EzChartDifficulty>()
         ),
         (16, 8)
     );
     assert_eq!(
-        (size_of::<EzMinaAxesV1>(), align_of::<EzMinaAxesV1>()),
+        (size_of::<EzMinaAxes>(), align_of::<EzMinaAxes>()),
         (64, 8)
     );
     assert_eq!(
         (
-            size_of::<EzCsiPatternValueV1>(),
-            align_of::<EzCsiPatternValueV1>()
+            size_of::<EzCsiPatternValue>(),
+            align_of::<EzCsiPatternValue>()
         ),
         (24, 8)
     );
     assert_eq!(
-        (size_of::<EzCsiAnalysisV1>(), align_of::<EzCsiAnalysisV1>()),
+        (size_of::<EzCsiAnalysis>(), align_of::<EzCsiAnalysis>()),
         (1976, 8)
     );
     assert_eq!(
-        (size_of::<EzScoreInputV1>(), align_of::<EzScoreInputV1>()),
+        (size_of::<EzScoreInput>(), align_of::<EzScoreInput>()),
         (160, 8)
     );
     assert_eq!(
         (
-            size_of::<EzScorePerformanceV1>(),
-            align_of::<EzScorePerformanceV1>()
+            size_of::<EzScorePerformance>(),
+            align_of::<EzScorePerformance>()
         ),
         (128, 8)
     );
     assert_eq!(
         (
-            size_of::<EzTargetChartDifficultyV1>(),
-            align_of::<EzTargetChartDifficultyV1>()
+            size_of::<EzTargetChartDifficulty>(),
+            align_of::<EzTargetChartDifficulty>()
         ),
         (24, 8)
     );
 
-    assert_eq!(offset_of!(EzCsiAnalysisV1, metrics), 16);
-    assert_eq!(offset_of!(EzCsiAnalysisV1, selected_pattern_count), 424);
-    assert_eq!(offset_of!(EzCsiAnalysisV1, selected_patterns), 440);
-    assert_eq!(offset_of!(EzCsiAnalysisV1, all_patterns), 1208);
-    assert_eq!(offset_of!(EzScoreInputV1, max_combo), 72);
-    assert_eq!(offset_of!(EzScoreInputV1, total_score), 80);
+    assert_eq!(offset_of!(EzCsiAnalysis, metrics), 16);
+    assert_eq!(offset_of!(EzCsiAnalysis, selected_pattern_count), 424);
+    assert_eq!(offset_of!(EzCsiAnalysis, selected_patterns), 440);
+    assert_eq!(offset_of!(EzCsiAnalysis, all_patterns), 1208);
+    assert_eq!(offset_of!(EzScoreInput, max_combo), 72);
+    assert_eq!(offset_of!(EzScoreInput, total_score), 80);
     assert_eq!(
-        offset_of!(EzScoreInputV1, difficulty_adjustment_values),
+        offset_of!(EzScoreInput, difficulty_adjustment_values),
         112
     );
-    assert_eq!(offset_of!(EzScorePerformanceV1, difficulty_star_rating), 8);
-    assert_eq!(offset_of!(EzTargetChartDifficultyV1, source_ruleset_id), 12);
-    assert_eq!(offset_of!(EzTargetChartDifficultyV1, target_ruleset_id), 16);
+    assert_eq!(offset_of!(EzScorePerformance, difficulty_star_rating), 8);
+    assert_eq!(offset_of!(EzTargetChartDifficulty, source_ruleset_id), 12);
+    assert_eq!(offset_of!(EzTargetChartDifficulty, target_ruleset_id), 16);
 }
