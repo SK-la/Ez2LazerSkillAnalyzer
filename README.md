@@ -53,7 +53,7 @@ This project is licensed under GNU GPL version 3 only; see [`LICENSE`](LICENSE).
 
 ## C# NuGet package
 
-The `Ez2LazerSkillAnalyzer` NuGet package provides a thin .NET 11 binding over the native C ABI and carries the Windows x64, Linux x64, macOS Intel, and macOS Apple Silicon libraries. It is published to the `SK-la` GitHub Packages NuGet feed when a release tag is pushed.
+The `Ez2LazerSkillAnalyzer` NuGet package provides a thin .NET 11 binding over the native C ABI and carries the Windows x64, Linux x64, macOS Intel, and macOS Apple Silicon libraries. When a `v*` release tag is pushed, the release workflow packs once and publishes the same `.nupkg` to GitHub Packages and, when configured, [nuget.org](https://www.nuget.org/).
 
 Beatmap calls accept a `ReadOnlySpan<byte>` containing UTF-8 `.osu` data. The wrapper pins that memory only for the native call; it does not turn the data into JSON or copy the beatmap buffer. When Ez2Lazer already has Mania note data, `SR` accepts a `ReadOnlySpan<SrNote>` and passes the note array directly to Rust.
 
@@ -70,12 +70,14 @@ SrResult sr = SkillAnalyzer.SR(notes, keyCount: 4, od: 8);
 CSI metrics are exposed in `CsiAnalysis.Metrics` using `CsiMetricIndex` for stable field names. The package contains the native runtime assets and loads the matching library through .NET P/Invoke. The C header and native binaries are included for hosts that call the ABI directly. Package metadata identifies this project as GPL-3.0-only; the MinaCalc notice is included alongside the license.
 
 
-### Installing from GitHub Packages
+### Installing the package
 
-Configure the GitHub Packages NuGet source for your GitHub account, then install the package with:
+If the version is on nuget.org:
 
 ```sh
-dotnet add package Ez2LazerSkillAnalyzer --source github
+dotnet add package Ez2LazerSkillAnalyzer
 ```
 
-GitHub Packages authentication is required for package restore. The package is uploaded automatically by the release workflow when a new `v*` release tag is pushed; the NuGet version omits the leading `v`.
+The package is also on the repository owner’s GitHub Packages feed (`dotnet add package Ez2LazerSkillAnalyzer --source github`; authentication required). The NuGet version omits the leading `v` from the release tag.
+
+Automated nuget.org publish uses [Trusted Publishing](https://learn.microsoft.com/en-us/nuget/nuget-org/trusted-publishing): configure a policy for workflow `release.yml` and set repository secret `NUGET_USER` to your nuget.org profile name. To push an existing Release `.nupkg` without rebuilding, run the **Release native libraries and NuGet package** workflow manually with `release_tag` (for example `v0.1.0-preview.1`).
