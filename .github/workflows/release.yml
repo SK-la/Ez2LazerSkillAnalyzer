@@ -17,6 +17,7 @@ permissions:
 
 jobs:
   build:
+    if: github.event_name == 'push'
     strategy:
       fail-fast: false
       matrix:
@@ -55,6 +56,7 @@ jobs:
           retention-days: 7
 
   publish:
+    if: github.event_name == 'push'
     needs: build
     runs-on: ubuntu-24.04
     permissions:
@@ -96,25 +98,12 @@ jobs:
             --password "$GITHUB_TOKEN" \
             --store-password-in-clear-text
           dotnet nuget push nuget-package/*.nupkg --api-key "$GITHUB_TOKEN" --source github --skip-duplicate
-      - name: Check nuget.org publish
-        id: nuget_org
-        env:
-          NUGET_USER: ${{ secrets.NUGET_USER }}
-        run: |
-          if [[ -z "$NUGET_USER" ]]; then
-            echo "publish=false" >> "$GITHUB_OUTPUT"
-            echo "NUGET_USER is not set; skipping nuget.org (Trusted Publishing)."
-          else
-            echo "publish=true" >> "$GITHUB_OUTPUT"
-          fi
       - name: NuGet login (Trusted Publishing)
-        if: steps.nuget_org.outputs.publish == 'true'
         uses: NuGet/login@v1
         id: nuget_login
         with:
-          user: ${{ secrets.NUGET_USER }}
+          user: SK-la
       - name: Publish to nuget.org
-        if: steps.nuget_org.outputs.publish == 'true'
         run: |
           dotnet nuget push nuget-package/*.nupkg \
             --api-key "${{ steps.nuget_login.outputs.NUGET_API_KEY }}" \
@@ -161,7 +150,7 @@ jobs:
         uses: NuGet/login@v1
         id: nuget_login
         with:
-          user: ${{ secrets.NUGET_USER }}
+          user: SK-la
       - name: Publish to nuget.org
         run: |
           dotnet nuget push nuget-package/*.nupkg \

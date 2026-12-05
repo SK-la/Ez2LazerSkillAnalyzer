@@ -80,4 +80,4 @@ dotnet add package Ez2LazerSkillAnalyzer
 
 The package is also on the repository owner’s GitHub Packages feed (`dotnet add package Ez2LazerSkillAnalyzer --source github`; authentication required). The NuGet version omits the leading `v` from the release tag.
 
-Automated nuget.org publish uses [Trusted Publishing](https://learn.microsoft.com/en-us/nuget/nuget-org/trusted-publishing): configure a policy for workflow `release.yml` and set repository secret `NUGET_USER` to your nuget.org profile name. To push an existing Release `.nupkg` without rebuilding, run the **Release native libraries and NuGet package** workflow manually with `release_tag` (for example `v0.1.0-preview.1`).
+Automated nuget.org publish uses [Trusted Publishing](https://learn.microsoft.com/en-us/nuget/nuget-org/trusted-publishing): configure a policy on nuget.org for workflow `release.yml` (no long-lived API keys in the repo). To push an existing Release `.nupkg` without rebuilding, run the **Release native libraries and NuGet package** workflow manually with `release_tag` (for example `v0.1.0-preview.1`).
