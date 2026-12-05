@@ -4,6 +4,13 @@ on:
   push:
     tags:
       - "v*"
+  workflow_dispatch:
+    inputs:
+      release_tag:
+        description: Release tag whose .nupkg is pushed to nuget.org
+        required: true
+        type: string
+        default: v0.1.0-preview.1
 
 permissions:
   contents: read
@@ -53,6 +60,7 @@ jobs:
     permissions:
       contents: write
       packages: write
+      id-token: write
     steps:
       - uses: actions/checkout@v7
       - uses: actions/setup-dotnet@v6
@@ -88,7 +96,32 @@ jobs:
             --password "$GITHUB_TOKEN" \
             --store-password-in-clear-text
           dotnet nuget push nuget-package/*.nupkg --api-key "$GITHUB_TOKEN" --source github --skip-duplicate
+      - name: Check nuget.org publish
+        id: nuget_org
+        env:
+          NUGET_USER: ${{ secrets.NUGET_USER }}
+        run: |
+          if [[ -z "$NUGET_USER" ]]; then
+            echo "publish=false" >> "$GITHUB_OUTPUT"
+            echo "NUGET_USER is not set; skipping nuget.org (Trusted Publishing)."
+          else
+            echo "publish=true" >> "$GITHUB_OUTPUT"
+          fi
+      - name: NuGet login (Trusted Publishing)
+        if: steps.nuget_org.outputs.publish == 'true'
+        uses: NuGet/login@v1
+        id: nuget_login
+        with:
+          user: ${{ secrets.NUGET_USER }}
+      - name: Publish to nuget.org
+        if: steps.nuget_org.outputs.publish == 'true'
+        run: |
+          dotnet nuget push nuget-package/*.nupkg \
+            --api-key "${{ steps.nuget_login.outputs.NUGET_API_KEY }}" \
+            --source https://api.nuget.org/v3/index.json \
+            --skip-duplicate
       - name: Publish GitHub release
+        if: github.event_name == 'push'
         env:
           GH_TOKEN: ${{ github.token }}
         run: |
@@ -97,3 +130,41 @@ jobs:
             release_flags+=(--prerelease --latest=false)
           fi
           gh release create "$GITHUB_REF_NAME" release-assets/*.zip release-assets/*.sha256 nuget-package/*.nupkg "${release_flags[@]}"
+
+  nuget-org-from-release:
+    if: github.event_name == 'workflow_dispatch'
+    runs-on: ubuntu-24.04
+    permissions:
+      contents: read
+      id-token: write
+    steps:
+      - uses: actions/setup-dotnet@v6
+        with:
+          dotnet-version: 11.0.x
+      - name: Download release NuGet package
+        env:
+          GH_TOKEN: ${{ github.token }}
+          RELEASE_TAG: ${{ github.event.inputs.release_tag }}
+        run: |
+          package_version="${RELEASE_TAG#v}"
+          if [[ "$package_version" == "$RELEASE_TAG" ]]; then
+            echo "Release tag must begin with v: $RELEASE_TAG" >&2
+            exit 1
+          fi
+          mkdir -p nuget-package
+          gh release download "$RELEASE_TAG" \
+            --repo "$GITHUB_REPOSITORY" \
+            --pattern "Ez2LazerSkillAnalyzer.${package_version}.nupkg" \
+            --dir nuget-package \
+            --clobber
+      - name: NuGet login (Trusted Publishing)
+        uses: NuGet/login@v1
+        id: nuget_login
+        with:
+          user: ${{ secrets.NUGET_USER }}
+      - name: Publish to nuget.org
+        run: |
+          dotnet nuget push nuget-package/*.nupkg \
+            --api-key "${{ steps.nuget_login.outputs.NUGET_API_KEY }}" \
+            --source https://api.nuget.org/v3/index.json \
+            --skip-duplicate
