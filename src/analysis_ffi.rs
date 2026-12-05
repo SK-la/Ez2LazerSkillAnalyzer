@@ -25,8 +25,13 @@ pub const PARSE_FAILED: i32 = -2;
 pub const UNSUPPORTED: i32 = -3;
 pub const CALCULATION_FAILED: i32 = -4;
 pub const ENGINE_FAILED: i32 = -5;
+/// Chart is permanently unrateable for this system (unsupported keymode / zero vector). Host may settle.
+pub const UNRATEABLE: i32 = -6;
 pub const MAX_CSI_PATTERN_VALUES: usize = 32;
 pub const CSI_METRIC_COUNT: usize = 51;
+pub const MAX_CHART_AXES: usize = crate::chart_system::MAX_CHART_AXES;
+pub const MAX_CHART_TAGS: usize = crate::chart_system::MAX_CHART_TAGS;
+pub const SKILL_ID_CAPACITY: usize = crate::chart_system::SKILL_ID_CAPACITY;
 
 pub const MOD_NO_FAIL: u64 = 1 << 0;
 pub const MOD_EASY: u64 = 1 << 1;
@@ -763,6 +768,249 @@ fn csi_pattern_id(id: &str) -> Option<u32> {
     .ok()
 }
 
+/// One chart skill axis value. `skill_id` is a NUL-terminated UTF-8 id (for example `overall`, `Bracket`).
+#[repr(C)]
+#[derive(Clone, Copy, Debug)]
+pub struct EzChartSkillAxisValue {
+    pub skill_id: [u8; SKILL_ID_CAPACITY],
+    pub value: f64,
+}
+
+impl Default for EzChartSkillAxisValue {
+    fn default() -> Self {
+        Self {
+            skill_id: [0; SKILL_ID_CAPACITY],
+            value: 0.0,
+        }
+    }
+}
+
+/// One skill-tag value for a chart system. Distinct from CSI pattern hits.
+#[repr(C)]
+#[derive(Clone, Copy, Debug)]
+pub struct EzChartSkillTagValue {
+    pub tag_id: [u8; SKILL_ID_CAPACITY],
+    pub value: f64,
+    pub relative: f64,
+}
+
+impl Default for EzChartSkillTagValue {
+    fn default() -> Self {
+        Self {
+            tag_id: [0; SKILL_ID_CAPACITY],
+            value: 0.0,
+            relative: 0.0,
+        }
+    }
+}
+
+/// Chart-side pack for one analysis system: axes + skill tags + optional independent SR/PP.
+///
+/// `system` uses [`crate::chart_system::ChartSystemId`] (`mina=0`, `ssr=1`, `ezpattern=2`, `ppp=3`).
+/// `key_count` is `-1` when the system is not mania-sliced. `flags` bit0 = has_sr, bit1 = has_pp.
+/// KeyPattern always clears both rating bits.
+#[repr(C)]
+#[derive(Clone, Copy, Debug)]
+pub struct EzChartSystemPack {
+    pub system: i32,
+    pub ruleset_id: i32,
+    pub key_count: i32,
+    pub flags: u32,
+    pub rate: f64,
+    pub sr: f64,
+    pub pp: f64,
+    pub axis_count: u32,
+    pub tag_count: u32,
+    pub axes: [EzChartSkillAxisValue; MAX_CHART_AXES],
+    pub tags: [EzChartSkillTagValue; MAX_CHART_TAGS],
+}
+
+impl Default for EzChartSystemPack {
+    fn default() -> Self {
+        Self {
+            system: -1,
+            ruleset_id: -1,
+            key_count: -1,
+            flags: 0,
+            rate: 1.0,
+            sr: f64::NAN,
+            pp: f64::NAN,
+            axis_count: 0,
+            tag_count: 0,
+            axes: [EzChartSkillAxisValue::default(); MAX_CHART_AXES],
+            tags: [EzChartSkillTagValue::default(); MAX_CHART_TAGS],
+        }
+    }
+}
+
+const CHART_PACK_HAS_SR: u32 = 1 << 0;
+const CHART_PACK_HAS_PP: u32 = 1 << 1;
+
+/// Analyzes one chart-side system pack from UTF-8 `.osu` bytes.
+///
+/// `system` is [`crate::chart_system::ChartSystemId`]. `ruleset_id` is used by PPP when non-negative;
+/// pass `-1` to use the beatmap's native ruleset. Output is untouched on failure.
+///
+/// Status `UNRATEABLE` (-6) means the host may settle permanently. `PARSE_FAILED`,
+/// `CALCULATION_FAILED`, and `ENGINE_FAILED` are transient and must not be persisted.
+///
+/// # Safety
+/// `input` must reference `length` readable bytes and `out` an aligned writable pack.
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn ez_analyze_chart_system(
+    input: *const u8,
+    length: usize,
+    system: i32,
+    rate: f64,
+    ruleset_id: i32,
+    out: *mut EzChartSystemPack,
+) -> i32 {
+    if input.is_null() || out.is_null() || length == 0 || length > isize::MAX as usize {
+        return INVALID_INPUT;
+    }
+    let Some(system_id) = crate::chart_system::ChartSystemId::try_from_i32(system) else {
+        return INVALID_INPUT;
+    };
+    let bytes = unsafe { std::slice::from_raw_parts(input, length) };
+    let ruleset = (ruleset_id >= 0).then_some(ruleset_id);
+    match crate::chart_system::analyze_chart_system(bytes, system_id, rate, ruleset) {
+        Ok(pack) => {
+            let Some(abi) = pack_to_abi(&pack) else {
+                return CALCULATION_FAILED;
+            };
+            unsafe { out.write(abi) };
+            OK
+        }
+        Err(error) => error.status(),
+    }
+}
+
+/// Convenience wrapper for Mina chart packs.
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn ez_analyze_mina(
+    input: *const u8,
+    length: usize,
+    rate: f64,
+    out: *mut EzChartSystemPack,
+) -> i32 {
+    unsafe {
+        ez_analyze_chart_system(
+            input,
+            length,
+            crate::chart_system::ChartSystemId::Mina as i32,
+            rate,
+            -1,
+            out,
+        )
+    }
+}
+
+/// Convenience wrapper for Sunny/SSR chart packs.
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn ez_analyze_ssr(
+    input: *const u8,
+    length: usize,
+    rate: f64,
+    out: *mut EzChartSystemPack,
+) -> i32 {
+    unsafe {
+        ez_analyze_chart_system(
+            input,
+            length,
+            crate::chart_system::ChartSystemId::Ssr as i32,
+            rate,
+            -1,
+            out,
+        )
+    }
+}
+
+/// Convenience wrapper for KeyPattern (`ezpattern`) chart packs. SR/PP bits are always clear.
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn ez_analyze_keypattern(
+    input: *const u8,
+    length: usize,
+    rate: f64,
+    out: *mut EzChartSystemPack,
+) -> i32 {
+    unsafe {
+        ez_analyze_chart_system(
+            input,
+            length,
+            crate::chart_system::ChartSystemId::KeyPattern as i32,
+            rate,
+            -1,
+            out,
+        )
+    }
+}
+
+/// Convenience wrapper for PPP chart packs. `ruleset_id` selects the target ruleset; `-1` uses native.
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn ez_analyze_ppp(
+    input: *const u8,
+    length: usize,
+    rate: f64,
+    ruleset_id: i32,
+    out: *mut EzChartSystemPack,
+) -> i32 {
+    unsafe {
+        ez_analyze_chart_system(
+            input,
+            length,
+            crate::chart_system::ChartSystemId::Ppp as i32,
+            rate,
+            ruleset_id,
+            out,
+        )
+    }
+}
+
+fn pack_to_abi(pack: &crate::chart_system::ChartSystemPack) -> Option<EzChartSystemPack> {
+    if pack.axes.len() > MAX_CHART_AXES || pack.tags.len() > MAX_CHART_TAGS {
+        return None;
+    }
+    let mut result = EzChartSystemPack::default();
+    result.system = pack.system as i32;
+    result.ruleset_id = pack.ruleset_id;
+    result.key_count = pack.key_count.unwrap_or(-1);
+    result.rate = pack.rate;
+    result.sr = pack.sr.unwrap_or(f64::NAN);
+    result.pp = pack.pp.unwrap_or(f64::NAN);
+    result.axis_count = u32::try_from(pack.axes.len()).ok()?;
+    result.tag_count = u32::try_from(pack.tags.len()).ok()?;
+    if pack.sr.is_some() {
+        result.flags |= CHART_PACK_HAS_SR;
+    }
+    if pack.pp.is_some() {
+        result.flags |= CHART_PACK_HAS_PP;
+    }
+    for (index, axis) in pack.axes.iter().enumerate() {
+        result.axes[index] = EzChartSkillAxisValue {
+            skill_id: encode_id(&axis.skill_id)?,
+            value: axis.value,
+        };
+    }
+    for (index, tag) in pack.tags.iter().enumerate() {
+        result.tags[index] = EzChartSkillTagValue {
+            tag_id: encode_id(&tag.tag_id)?,
+            value: tag.value,
+            relative: tag.relative,
+        };
+    }
+    Some(result)
+}
+
+fn encode_id(id: &str) -> Option<[u8; SKILL_ID_CAPACITY]> {
+    let bytes = id.as_bytes();
+    if bytes.len() >= SKILL_ID_CAPACITY {
+        return None;
+    }
+    let mut buffer = [0u8; SKILL_ID_CAPACITY];
+    buffer[..bytes.len()].copy_from_slice(bytes);
+    Some(buffer)
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -945,6 +1193,50 @@ mod tests {
         };
         assert_eq!(status, OK);
         assert!(result.total.is_finite());
+    }
+
+    #[test]
+    fn chart_system_pack_abi_covers_four_systems_and_preserves_output_on_failure() {
+        let fixture = include_bytes!("../tests/fixtures/mania-diffcalc-test.osu");
+        let mut pack = EzChartSystemPack::default();
+        let status = unsafe {
+            ez_analyze_chart_system(
+                fixture.as_ptr(),
+                fixture.len(),
+                crate::chart_system::ChartSystemId::Mina as i32,
+                1.0,
+                -1,
+                &mut pack,
+            )
+        };
+        assert_eq!(status, OK);
+        assert_eq!(pack.system, 0);
+        assert!(pack.axis_count >= 8);
+        assert!(pack.flags & CHART_PACK_HAS_SR != 0);
+        assert!(pack.flags & CHART_PACK_HAS_PP != 0);
+        assert!(pack.sr.is_finite() && pack.sr > 0.0);
+
+        let mut keypattern = EzChartSystemPack::default();
+        let status = unsafe {
+            ez_analyze_keypattern(
+                fixture.as_ptr(),
+                fixture.len(),
+                1.0,
+                &mut keypattern,
+            )
+        };
+        assert_eq!(status, OK);
+        assert_eq!(keypattern.system, 2);
+        assert_eq!(keypattern.flags & (CHART_PACK_HAS_SR | CHART_PACK_HAS_PP), 0);
+
+        let before = pack;
+        let osu = include_bytes!("../tests/fixtures/osu-diffcalc-test.osu");
+        let status = unsafe {
+            ez_analyze_mina(osu.as_ptr(), osu.len(), 1.0, &mut pack)
+        };
+        assert_eq!(status, UNRATEABLE);
+        assert_eq!(pack.system, before.system);
+        assert_eq!(pack.axis_count, before.axis_count);
     }
 
     #[test]

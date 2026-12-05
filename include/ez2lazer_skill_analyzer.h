@@ -198,8 +198,54 @@ enum EzAnalysisStatus {
     EZ_ANALYSIS_PARSE_FAILED = -2,
     EZ_ANALYSIS_UNSUPPORTED = -3,
     EZ_ANALYSIS_CALCULATION_FAILED = -4,
-    EZ_ANALYSIS_ENGINE_FAILED = -5
+    EZ_ANALYSIS_ENGINE_FAILED = -5,
+    /* Permanently unrateable for this system (unsupported keymode / zero vector). Host may settle. */
+    EZ_ANALYSIS_UNRATEABLE = -6
 };
+
+enum EzChartSystemId {
+    EZ_CHART_SYSTEM_MINA = 0,       /* storage id: mina */
+    EZ_CHART_SYSTEM_SSR = 1,        /* storage id: ssr */
+    EZ_CHART_SYSTEM_KEYPATTERN = 2, /* storage id: ezpattern */
+    EZ_CHART_SYSTEM_PPP = 3         /* storage id: ppp */
+};
+
+#define EZ_CHART_SKILL_ID_CAPACITY 48
+#define EZ_MAX_CHART_AXES 16
+#define EZ_MAX_CHART_TAGS 16
+#define EZ_CHART_PACK_HAS_SR 1u
+#define EZ_CHART_PACK_HAS_PP 2u
+
+typedef struct EzChartSkillAxisValue {
+    char skill_id[EZ_CHART_SKILL_ID_CAPACITY]; /* NUL-terminated UTF-8. */
+    double value;
+} EzChartSkillAxisValue;
+
+/* Skill-tag product for one system. Not CSI pattern classification. */
+typedef struct EzChartSkillTagValue {
+    char tag_id[EZ_CHART_SKILL_ID_CAPACITY];
+    double value;
+    double relative; /* 0..1 relative strength within the taggable axes. */
+} EzChartSkillTagValue;
+
+/*
+ * Chart-side pack for one analysis system: axes + skill tags + optional SR/PP.
+ * key_count is -1 when the system is not mania-sliced.
+ * flags bit0 = has_sr, bit1 = has_pp. KeyPattern clears both.
+ */
+typedef struct EzChartSystemPack {
+    int32_t system;
+    int32_t ruleset_id;
+    int32_t key_count;
+    uint32_t flags;
+    double rate;
+    double sr;
+    double pp;
+    uint32_t axis_count;
+    uint32_t tag_count;
+    EzChartSkillAxisValue axes[EZ_MAX_CHART_AXES];
+    EzChartSkillTagValue tags[EZ_MAX_CHART_TAGS];
+} EzChartSystemPack;
 
 enum EzConversionStatus {
     EZ_CONVERSION_OK = 0,
@@ -244,6 +290,16 @@ int32_t ez_calculate_chart_difficulty_for_ruleset(const uint8_t *input, size_t l
                                                   int32_t target_ruleset_id, double clock_rate,
                                                   EzTargetChartDifficulty *out);
 
+/* Unified chart-system pack API. ruleset_id may be -1 to use the beatmap's native ruleset (PPP). */
+int32_t ez_analyze_chart_system(const uint8_t *input, size_t length, int32_t system, double rate,
+                                int32_t ruleset_id, EzChartSystemPack *out);
+int32_t ez_analyze_mina(const uint8_t *input, size_t length, double rate, EzChartSystemPack *out);
+int32_t ez_analyze_ssr(const uint8_t *input, size_t length, double rate, EzChartSystemPack *out);
+int32_t ez_analyze_keypattern(const uint8_t *input, size_t length, double rate,
+                              EzChartSystemPack *out);
+int32_t ez_analyze_ppp(const uint8_t *input, size_t length, double rate, int32_t ruleset_id,
+                       EzChartSystemPack *out);
+
 #ifdef __cplusplus
 }
 #endif
@@ -264,10 +320,16 @@ EZ2LAZER_STATIC_ASSERT(sizeof(EzCsiAnalysis) == 1976, "EzCsiAnalysis ABI size");
 EZ2LAZER_STATIC_ASSERT(sizeof(EzScoreInput) == 160, "EzScoreInput ABI size");
 EZ2LAZER_STATIC_ASSERT(sizeof(EzScorePerformance) == 128, "EzScorePerformance ABI size");
 EZ2LAZER_STATIC_ASSERT(sizeof(EzTargetChartDifficulty) == 24, "EzTargetChartDifficulty ABI size");
+EZ2LAZER_STATIC_ASSERT(sizeof(EzChartSkillAxisValue) == 56, "EzChartSkillAxisValue ABI size");
+EZ2LAZER_STATIC_ASSERT(sizeof(EzChartSkillTagValue) == 64, "EzChartSkillTagValue ABI size");
+EZ2LAZER_STATIC_ASSERT(sizeof(EzChartSystemPack) == 1968, "EzChartSystemPack ABI size");
 EZ2LAZER_STATIC_ASSERT(offsetof(EzCsiAnalysis, metrics) == 16, "EzCsiAnalysis.metrics ABI offset");
 EZ2LAZER_STATIC_ASSERT(offsetof(EzCsiAnalysis, selected_patterns) == 440, "EzCsiAnalysis.selected_patterns ABI offset");
 EZ2LAZER_STATIC_ASSERT(offsetof(EzCsiAnalysis, all_patterns) == 1208, "EzCsiAnalysis.all_patterns ABI offset");
 EZ2LAZER_STATIC_ASSERT(offsetof(EzScoreInput, difficulty_adjustment_values) == 112, "EzScoreInput.difficulty_adjustment_values ABI offset");
+EZ2LAZER_STATIC_ASSERT(offsetof(EzChartSystemPack, rate) == 16, "EzChartSystemPack.rate ABI offset");
+EZ2LAZER_STATIC_ASSERT(offsetof(EzChartSystemPack, axes) == 48, "EzChartSystemPack.axes ABI offset");
+EZ2LAZER_STATIC_ASSERT(offsetof(EzChartSystemPack, tags) == 944, "EzChartSystemPack.tags ABI offset");
 
 #undef EZ2LAZER_STATIC_ASSERT
 #endif

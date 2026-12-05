@@ -66,6 +66,37 @@ public readonly record struct MinaAxes(
     double Chordjack,
     double Technical);
 
+/// <summary>Chart-side analysis systems exposed by <see cref="SkillAnalyzer.ChartSystem"/>.</summary>
+public enum ChartSystemId
+{
+    Mina = 0,
+    Ssr = 1,
+    KeyPattern = 2,
+    Ppp = 3,
+}
+
+/// <summary>One skill axis value in a chart-system pack.</summary>
+public readonly record struct ChartSkillAxis(string SkillId, double Value);
+
+/// <summary>One skill-tag value for a chart system. Not a CSI pattern hit.</summary>
+public readonly record struct ChartSkillTag(string TagId, double Value, double Relative);
+
+/// <summary>
+/// Chart-side pack for one analysis system: axes, skill tags, and optional independent SR/PP.
+/// Storage system ids are <c>mina</c>, <c>ssr</c>, <c>ezpattern</c>, and <c>ppp</c>.
+/// KeyPattern leaves <see cref="StarRating"/> and <see cref="PerformancePoints"/> null.
+/// </summary>
+public sealed record ChartSystemPack(
+    ChartSystemId System,
+    string SystemId,
+    int RulesetId,
+    int? KeyCount,
+    double Rate,
+    IReadOnlyList<ChartSkillAxis> Axes,
+    IReadOnlyList<ChartSkillTag> Tags,
+    double? StarRating,
+    double? PerformancePoints);
+
 /// <summary>Pattern identifiers emitted by the CSI chart analysis.</summary>
 public enum CsiPatternId : uint
 {
@@ -194,6 +225,11 @@ public static unsafe class SkillAnalyzer
 {
     private const int CsiMetricCount = 51;
     private const int CsiPatternCapacity = 32;
+    private const int ChartSkillIdCapacity = 48;
+    private const int MaxChartAxes = 16;
+    private const int MaxChartTags = 16;
+    private const uint ChartPackHasSr = 1;
+    private const uint ChartPackHasPp = 2;
 
     static SkillAnalyzer()
     {
@@ -217,6 +253,12 @@ public static unsafe class SkillAnalyzer
         RequireOffset<NativeScorePerformance>(nameof(NativeScorePerformance.DifficultyStarRating), 8);
         RequireSize<NativeTargetChartDifficulty>(24);
         RequireOffset<NativeTargetChartDifficulty>(nameof(NativeTargetChartDifficulty.TargetRulesetId), 16);
+        RequireSize<NativeChartSkillAxisValue>(56);
+        RequireSize<NativeChartSkillTagValue>(64);
+        RequireSize<NativeChartSystemPack>(1968);
+        RequireOffset<NativeChartSystemPack>(nameof(NativeChartSystemPack.Rate), 16);
+        RequireOffset<NativeChartSystemPack>(nameof(NativeChartSystemPack.Axes), 48);
+        RequireOffset<NativeChartSystemPack>(nameof(NativeChartSystemPack.Tags), 944);
     }
     /// <summary>Calculates native-ruleset difficulty from an in-memory UTF-8 .osu buffer.</summary>
     public static ChartDifficulty ChartDifficulty(ReadOnlySpan<byte> beatmap, double clockRate = 1d)
@@ -266,6 +308,41 @@ public static unsafe class SkillAnalyzer
         double* values = output.Values;
         return new MinaAxes(values[0], values[1], values[2], values[3], values[4], values[5], values[6], values[7]);
     }
+
+    /// <summary>
+    /// Calculates one chart-system pack (axes + skill tags + optional SR/PP) from UTF-8 .osu bytes.
+    /// Status <c>-6</c> (<c>UNRATEABLE</c>) means the host may settle permanently; other nonzero statuses are transient.
+    /// </summary>
+    public static ChartSystemPack ChartSystem(ReadOnlySpan<byte> beatmap, ChartSystemId system, double rate = 1d, int rulesetId = -1)
+    {
+        NativeChartSystemPack output = default;
+        int status;
+        byte empty = 0;
+        fixed (byte* pinned = beatmap)
+        {
+            byte* input = pinned == null ? &empty : pinned;
+            status = NativeMethods.AnalyzeChartSystem(input, (nuint)beatmap.Length, (int)system, rate, rulesetId, &output);
+        }
+
+        ThrowIfFailed("ChartSystem", status);
+        return CopyChartSystemPack(in output);
+    }
+
+    /// <summary>Mina chart pack (axes, skill tags, MinaSR, MinaPP).</summary>
+    public static ChartSystemPack Mina(ReadOnlySpan<byte> beatmap, double rate = 1d)
+        => ChartSystem(beatmap, ChartSystemId.Mina, rate);
+
+    /// <summary>Sunny/SSR chart pack (axes, skill tags, SunnySR, SunnyPP).</summary>
+    public static ChartSystemPack Ssr(ReadOnlySpan<byte> beatmap, double rate = 1d)
+        => ChartSystem(beatmap, ChartSystemId.Ssr, rate);
+
+    /// <summary>KeyPattern (<c>ezpattern</c>) chart pack. Star and PP are always null.</summary>
+    public static ChartSystemPack KeyPattern(ReadOnlySpan<byte> beatmap, double rate = 1d)
+        => ChartSystem(beatmap, ChartSystemId.KeyPattern, rate);
+
+    /// <summary>PPP chart pack for the beatmap's native ruleset, or <paramref name="rulesetId"/> when non-negative.</summary>
+    public static ChartSystemPack Ppp(ReadOnlySpan<byte> beatmap, double rate = 1d, int rulesetId = -1)
+        => ChartSystem(beatmap, ChartSystemId.Ppp, rate, rulesetId);
 
     /// <summary>Calculates CSI metrics and patterns for an in-memory Mania .osu buffer.</summary>
     public static CsiAnalysis Csi(ReadOnlySpan<byte> beatmap, double bpm, double rate = 1d)
@@ -402,6 +479,56 @@ public static unsafe class SkillAnalyzer
         return result;
     }
 
+    private static ChartSystemPack CopyChartSystemPack(in NativeChartSystemPack output)
+    {
+        if (output.AxisCount > MaxChartAxes)
+            throw new InvalidOperationException("The native analyzer returned more chart axes than the ABI allows.");
+        if (output.TagCount > MaxChartTags)
+            throw new InvalidOperationException("The native analyzer returned more chart tags than the ABI allows.");
+
+        var axes = new ChartSkillAxis[output.AxisCount];
+        var tags = new ChartSkillTag[output.TagCount];
+        fixed (NativeChartSystemPack* pack = &output)
+        {
+            var axisValues = (NativeChartSkillAxisValue*)pack->Axes;
+            for (int i = 0; i < axes.Length; i++)
+            {
+                NativeChartSkillAxisValue item = axisValues[i];
+                axes[i] = new ChartSkillAxis(ReadSkillId(item.SkillId), item.Value);
+            }
+
+            var tagValues = (NativeChartSkillTagValue*)pack->Tags;
+            for (int i = 0; i < tags.Length; i++)
+            {
+                NativeChartSkillTagValue item = tagValues[i];
+                tags[i] = new ChartSkillTag(ReadSkillId(item.TagId), item.Value, item.Relative);
+            }
+        }
+
+        var system = (ChartSystemId)output.System;
+        double? sr = (output.Flags & ChartPackHasSr) != 0 ? output.StarRating : null;
+        double? pp = (output.Flags & ChartPackHasPp) != 0 ? output.PerformancePoints : null;
+        int? keyCount = output.KeyCount >= 0 ? output.KeyCount : null;
+        return new ChartSystemPack(system, SystemStorageId(system), output.RulesetId, keyCount, output.Rate, axes, tags, sr, pp);
+    }
+
+    private static string SystemStorageId(ChartSystemId system) => system switch
+    {
+        ChartSystemId.Mina => "mina",
+        ChartSystemId.Ssr => "ssr",
+        ChartSystemId.KeyPattern => "ezpattern",
+        ChartSystemId.Ppp => "ppp",
+        _ => system.ToString().ToLowerInvariant(),
+    };
+
+    private static string ReadSkillId(byte* bytes)
+    {
+        int length = 0;
+        while (length < ChartSkillIdCapacity && bytes[length] != 0)
+            length++;
+        return System.Text.Encoding.UTF8.GetString(bytes, length);
+    }
+
     private static void ThrowIfFailed(string operation, int status)
     {
         if (status != 0)
@@ -510,6 +637,37 @@ public static unsafe class SkillAnalyzer
         public int TargetRulesetId;
     }
 
+    [StructLayout(LayoutKind.Sequential)]
+    private struct NativeChartSkillAxisValue
+    {
+        public fixed byte SkillId[ChartSkillIdCapacity];
+        public double Value;
+    }
+
+    [StructLayout(LayoutKind.Sequential)]
+    private struct NativeChartSkillTagValue
+    {
+        public fixed byte TagId[ChartSkillIdCapacity];
+        public double Value;
+        public double Relative;
+    }
+
+    [StructLayout(LayoutKind.Sequential)]
+    private struct NativeChartSystemPack
+    {
+        public int System;
+        public int RulesetId;
+        public int KeyCount;
+        public uint Flags;
+        public double Rate;
+        public double StarRating;
+        public double PerformancePoints;
+        public uint AxisCount;
+        public uint TagCount;
+        public fixed byte Axes[MaxChartAxes * 56];
+        public fixed byte Tags[MaxChartTags * 64];
+    }
+
     private static class NativeMethods
     {
         private const string Library = "rust_sr_calculator";
@@ -528,6 +686,9 @@ public static unsafe class SkillAnalyzer
 
         [DllImport(Library, EntryPoint = "ez_calculate_score_performance", CallingConvention = CallingConvention.Cdecl, ExactSpelling = true)]
         internal static extern int CalculateScorePerformance(byte* input, nuint length, double rate, ulong modFlags, NativeScoreInput* score, NativeScorePerformance* output);
+
+        [DllImport(Library, EntryPoint = "ez_analyze_chart_system", CallingConvention = CallingConvention.Cdecl, ExactSpelling = true)]
+        internal static extern int AnalyzeChartSystem(byte* input, nuint length, int system, double rate, int rulesetId, NativeChartSystemPack* output);
 
         [DllImport(Library, EntryPoint = "ez_calculate_sr", CallingConvention = CallingConvention.Cdecl, ExactSpelling = true)]
         internal static extern int CalculateSr(SrNote* notes, nuint count, int keyCount, double od, double* cross, SrConfig config, NativeSrResult* output);

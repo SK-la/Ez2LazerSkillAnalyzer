@@ -10,7 +10,7 @@ on:
         description: Release tag whose .nupkg is pushed to nuget.org
         required: true
         type: string
-        default: v0.1.0-preview.1
+        default: v0.1.0-preview.2
 
 permissions:
   contents: read

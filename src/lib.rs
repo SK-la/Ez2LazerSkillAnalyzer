@@ -2,6 +2,7 @@ pub mod analysis_ffi;
 pub mod attributes;
 pub mod beatmap;
 pub mod calculator;
+pub mod chart_system;
 pub mod catch;
 pub mod catch_converter;
 pub mod catch_performance;

@@ -1,8 +1,8 @@
 use std::mem::{align_of, offset_of, size_of};
 
 use rust_sr_calculator::analysis_ffi::{
-    EzChartDifficulty, EzCsiAnalysis, EzCsiPatternValue, EzMinaAxes, EzScoreInput,
-    EzScorePerformance,
+    EzChartDifficulty, EzChartSkillAxisValue, EzChartSkillTagValue, EzChartSystemPack,
+    EzCsiAnalysis, EzCsiPatternValue, EzMinaAxes, EzScoreInput, EzScorePerformance,
 };
 use rust_sr_calculator::conversion_ffi::EzTargetChartDifficulty;
 use rust_sr_calculator::ffi::{EzSrConfig, EzSrNote, EzSrResult};
@@ -52,6 +52,27 @@ fn exported_struct_layouts_match_the_published_c_abi() {
         ),
         (24, 8)
     );
+    assert_eq!(
+        (
+            size_of::<EzChartSkillAxisValue>(),
+            align_of::<EzChartSkillAxisValue>()
+        ),
+        (56, 8)
+    );
+    assert_eq!(
+        (
+            size_of::<EzChartSkillTagValue>(),
+            align_of::<EzChartSkillTagValue>()
+        ),
+        (64, 8)
+    );
+    assert_eq!(
+        (
+            size_of::<EzChartSystemPack>(),
+            align_of::<EzChartSystemPack>()
+        ),
+        (1968, 8)
+    );
 
     assert_eq!(offset_of!(EzCsiAnalysis, metrics), 16);
     assert_eq!(offset_of!(EzCsiAnalysis, selected_pattern_count), 424);
@@ -66,4 +87,8 @@ fn exported_struct_layouts_match_the_published_c_abi() {
     assert_eq!(offset_of!(EzScorePerformance, difficulty_star_rating), 8);
     assert_eq!(offset_of!(EzTargetChartDifficulty, source_ruleset_id), 12);
     assert_eq!(offset_of!(EzTargetChartDifficulty, target_ruleset_id), 16);
+    assert_eq!(offset_of!(EzChartSystemPack, rate), 16);
+    assert_eq!(offset_of!(EzChartSystemPack, axis_count), 40);
+    assert_eq!(offset_of!(EzChartSystemPack, axes), 48);
+    assert_eq!(offset_of!(EzChartSystemPack, tags), 944);
 }

@@ -10,6 +10,7 @@ use crate::calculator::{CalculationError, DifficultyCalculator};
 use crate::mods::{Mod, calculate_rate_with_mods};
 use crate::normalization::{NormalizedBeatmap, NormalizedHitObjectKind, normalize};
 use crate::osu::{OsuBeatmapMetadata, OsuObjectDifficultyInput};
+use crate::ppp_osu::{OsuPppObject, OsuPppObjectKind};
 use crate::slider_events::{SliderEventGenerator, SliderEventType, TAIL_LENIENCY};
 use crate::slider_path::{SliderPath, SliderPathOptions};
 
@@ -34,6 +35,40 @@ pub struct PlayableObject {
     pub repeat_count: u32,
     great_window: f64,
     slider: Option<Slider>,
+}
+
+impl PlayableObject {
+    /// Builds the compact PP+ object view used by [`crate::ppp_osu::EzPPPOsu`].
+    pub fn to_ppp_object(&self) -> OsuPppObject {
+        let kind = match self.kind {
+            Kind::Circle => OsuPppObjectKind::Circle,
+            Kind::Slider => OsuPppObjectKind::Slider,
+            Kind::Spinner => OsuPppObjectKind::Spinner,
+        };
+        let slider_positions_at_samples = self
+            .slider
+            .as_ref()
+            .map(|slider| {
+                (1..=24)
+                    .map(|index| {
+                        let progress = f64::from(index) / 24.0;
+                        // Path positions are relative to the slider head.
+                        slider.path.position_at(progress)
+                    })
+                    .collect()
+            })
+            .unwrap_or_default();
+        OsuPppObject {
+            kind,
+            start_time_ms: self.start_time,
+            end_time_ms: self.end_time,
+            radius: self.radius,
+            time_preempt_ms: self.preempt,
+            stacked_position: self.position,
+            stacked_end_position: self.end_position,
+            slider_positions_at_samples,
+        }
+    }
 }
 
 #[derive(Clone, Debug)]
