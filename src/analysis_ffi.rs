@@ -563,7 +563,7 @@ pub unsafe extern "C" fn ez_calculate_mina_chart_axes(
         Ok(result) => result,
         Err(_) => return CALCULATION_FAILED,
     };
-    let engine = match MinaEngine::new() {
+    let engine = match MinaEngine::shared() {
         Ok(engine) => engine,
         Err(_) => return ENGINE_FAILED,
     };

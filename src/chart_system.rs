@@ -147,7 +147,7 @@ fn analyze_mina(beatmap: &OsuBeatmap, rate: f64) -> Result<ChartSystemPack, Char
     if !(MIN_KEY_COUNT..=MAX_KEY_COUNT).contains(&keys) {
         return Err(ChartSystemError::Unrateable);
     }
-    let engine = MinaEngine::new().map_err(|_| ChartSystemError::EngineFailed)?;
+    let engine = MinaEngine::shared().map_err(|_| ChartSystemError::EngineFailed)?;
     let vector = match engine.calculate_chart(&notes, keys, rate as f32) {
         Ok(vector) => vector,
         Err(MinaError::UnsupportedKeyCount(_)) | Err(MinaError::TooFewRows(_)) => {
@@ -280,20 +280,15 @@ fn analyze_keypattern(beatmap: &OsuBeatmap, rate: f64) -> Result<ChartSystemPack
         notes: &notes,
         timing_points: &timing_points,
     };
+    // Relative 0–10 axes only. Ez2Lazer persists after quantifying with SunnySR from the SSR
+    // pass; nesting analyze_ssr here duplicated that work and roughly matched SSR pack cost.
+    let _ = rate;
     let analysis = EzKeyPatternUnit::compute(chart);
     if analysis.note_count == 0 {
         return Err(ChartSystemError::Unrateable);
     }
 
-    // Quantify with Sunny when possible so stored axis values match Ez persistence.
-    let sunny_sr = analyze_ssr(beatmap, rate).ok().and_then(|pack| pack.sr);
-    let skills = match sunny_sr
-        .and_then(|sr| EzKeyPatternUnit::build_skills_for_persistence(&analysis, sr))
-    {
-        Some(skills) => skills,
-        None => analysis.relative_skills.clone(),
-    };
-
+    let skills = &analysis.relative_skills;
     let axes: Vec<_> = EzKeyPatternSkillAxis::ALL
         .iter()
         .map(|axis| ChartAxisValue {

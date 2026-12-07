@@ -131,6 +131,17 @@ impl MinaEngine {
         })
     }
 
+    /// Process-wide engine. Avoids re-linking a wasmi Store/Instance per chart call; the compiled
+    /// module is already cached. Compute cost still dominates because wasmi interprets the same
+    /// MinaCalc wasm that Ez2Lazer runs via Wasmtime.
+    pub fn shared() -> Result<&'static Self, MinaError> {
+        static ENGINE: std::sync::OnceLock<Result<MinaEngine, String>> = std::sync::OnceLock::new();
+        match ENGINE.get_or_init(|| Self::new().map_err(|error| error.to_string())) {
+            Ok(engine) => Ok(engine),
+            Err(message) => Err(MinaError::Runtime(message.clone())),
+        }
+    }
+
     pub fn calculate_chart(
         &self,
         notes: &[ManiaNote],
