@@ -62,7 +62,7 @@ impl SRCalculator {
         let cross = CrossMatrixProvider::get_matrix(data.column_count)
             .ok_or_else(|| format!("No cross matrix for {}k", data.column_count))?;
         Ok(
-            Self::calculate_with_components(note_seq, data.column_count, data.od, cross, config)?
+            Self::calculate_with_components(&note_seq, data.column_count, data.od, cross, config)?
                 .sr,
         )
     }
@@ -72,7 +72,7 @@ impl SRCalculator {
     /// The caller owns the integer rounding (including any clock-rate division) and the cross matrix, so the
     /// numbers arriving here are the ones being rated and odd key modes are not gated out by this module.
     pub fn calculate_with_components(
-        mut note_seq: Vec<SrNote>,
+        notes: &[SrNote],
         k: i32,
         od: f64,
         cross: &[f64],
@@ -96,11 +96,12 @@ impl SRCalculator {
             components: [0.0; COMPONENT_COUNT],
         };
 
-        if note_seq.is_empty() {
+        if notes.is_empty() {
             return Ok(zero);
         }
 
         // Sort by (start_time, column) as in Python
+        let mut note_seq = notes.to_vec();
         note_seq.sort_by(|a, b| a.1.cmp(&b.1).then(a.0.cmp(&b.0)));
 
         // Hit leniency x - exactly as in Python

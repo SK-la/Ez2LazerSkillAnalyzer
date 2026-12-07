@@ -11,7 +11,7 @@ name = "rust_sr_calculator"
 crate-type = ["rlib", "cdylib"]
 
 [dependencies]
-wasmi = { version = "1.0.9", default-features = false, features = ["std", "simd"] }
+wasmtime = { version = "51", default-features = false, features = ["cranelift", "runtime", "std"] }
 
 [profile.release]
 opt-level = 3

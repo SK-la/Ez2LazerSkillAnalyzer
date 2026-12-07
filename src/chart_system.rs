@@ -211,7 +211,7 @@ fn analyze_ssr(beatmap: &OsuBeatmap, rate: f64) -> Result<ChartSystemPack, Chart
     let cross = CrossMatrixProvider::get_matrix(keys as i32)
         .ok_or(ChartSystemError::Unrateable)?;
     let output = SRCalculator::calculate_with_components(
-        sr_notes,
+        &sr_notes,
         keys as i32,
         od,
         cross,

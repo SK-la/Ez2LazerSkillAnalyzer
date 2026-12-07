@@ -217,7 +217,8 @@ impl EzManiaKeyPatternHelper {
         };
 
         let mut current_time = first.start_time_ms;
-        let mut columns = vec![first.column];
+        let mut columns = Vec::with_capacity(8);
+        columns.push(first.column);
         for note in &ordered_notes[1..] {
             if (note.start_time_ms - current_time).abs() > TIME_TOLERANCE_MS {
                 columns.sort_unstable();
@@ -227,6 +228,7 @@ impl EzManiaKeyPatternHelper {
                     beat_length_ms: beat_length_at(current_time),
                     columns: std::mem::take(&mut columns),
                 });
+                columns.reserve(8);
                 current_time = note.start_time_ms;
             }
             columns.push(note.column);
@@ -311,6 +313,131 @@ impl EzManiaKeyPatternHelper {
             structure_similarity: Self::get_row_structure_similarity(previous, current),
             direction,
         })
+    }
+
+    /// One pass over row triplets for both Delay and Dump axes (they share adjacency metrics).
+    pub fn compute_delay_and_dump(rows: &[EzManiaKeyPatternRow], total_columns: usize) -> (f64, f64) {
+        if rows.len() < 3 {
+            return (0.0, 0.0);
+        }
+
+        // Adjacent metrics are reused by consecutive triplets; compute each edge once.
+        let adjacent: Vec<Option<EzManiaAdjacentRowPatternMetrics>> = (0..rows.len() - 1)
+            .map(|index| {
+                Self::try_get_adjacent_pattern_metrics(
+                    &rows[index],
+                    &rows[index + 1],
+                    total_columns,
+                )
+            })
+            .collect();
+
+        let mut delay_score = 0.0;
+        let mut delay_triplets = 0;
+        let mut dump_score = 0.0;
+        let mut dump_triplets = 0;
+
+        for index in 1..rows.len() - 1 {
+            let Some(previous) = adjacent[index - 1] else {
+                continue;
+            };
+            let Some(next) = adjacent[index] else {
+                continue;
+            };
+
+            let fine_timing = Self::get_fine_timing_severity(
+                rows[index - 1].time_ms,
+                rows[index - 1].beat_length_ms,
+            )
+            .max(Self::get_fine_timing_severity(
+                rows[index].time_ms,
+                rows[index].beat_length_ms,
+            ))
+            .max(Self::get_fine_timing_severity(
+                rows[index + 1].time_ms,
+                rows[index + 1].beat_length_ms,
+            ));
+            let fine_density = ((previous.delay_density + next.delay_density) / 2.0).max(fine_timing);
+            if fine_density > 0.0 {
+                let direction_chaos = if previous.direction != 0
+                    && next.direction != 0
+                    && previous.direction != next.direction
+                {
+                    1.0
+                } else {
+                    0.0
+                };
+                let interval_chaos = Self::get_relative_difference(previous.delta_ms, next.delta_ms);
+                let movement_chaos =
+                    Self::get_relative_difference(previous.centre_step, next.centre_step);
+                let structure_chaos =
+                    1.0 - (previous.structure_similarity + next.structure_similarity) / 2.0;
+                let spread = previous
+                    .normalized_centre_step
+                    .max(next.normalized_centre_step);
+
+                let mut dump_like = 0.0;
+                if previous.direction != 0 && previous.direction == next.direction {
+                    let interval_uniformity = 1.0 - interval_chaos;
+                    let movement_uniformity = 1.0 - movement_chaos;
+                    let structure_uniformity =
+                        (previous.structure_similarity + next.structure_similarity) / 2.0;
+                    dump_like = (interval_uniformity * 0.45
+                        + movement_uniformity * 0.35
+                        + structure_uniformity * 0.2)
+                        .clamp(0.0, 1.0);
+                }
+
+                let chaos = (direction_chaos * 0.35
+                    + interval_chaos * 0.25
+                    + movement_chaos * 0.15
+                    + structure_chaos * 0.1
+                    + spread * 0.15)
+                    .clamp(0.0, 1.0);
+                if chaos > 0.15 {
+                    delay_score += fine_density * chaos * (1.0 - dump_like * 0.85);
+                    delay_triplets += 1;
+                }
+            }
+
+            if previous.direction != 0
+                && next.direction != 0
+                && previous.direction == next.direction
+            {
+                let interval_uniformity = 1.0
+                    - Self::get_relative_difference(previous.delta_ms, next.delta_ms);
+                let movement_uniformity = 1.0
+                    - Self::get_relative_difference(previous.centre_step, next.centre_step);
+                let structure_uniformity =
+                    (previous.structure_similarity + next.structure_similarity) / 2.0;
+                let density = (previous.dump_density + next.dump_density) / 2.0;
+                let spread = previous
+                    .normalized_centre_step
+                    .max(next.normalized_centre_step);
+                let triplet_score = density
+                    * (interval_uniformity * 0.4
+                        + movement_uniformity * 0.35
+                        + structure_uniformity * 0.2
+                        + spread * 0.05)
+                        .clamp(0.0, 1.0);
+                if triplet_score > 0.0 {
+                    dump_score += triplet_score;
+                    dump_triplets += 1;
+                }
+            }
+        }
+
+        let delay = if delay_triplets == 0 {
+            0.0
+        } else {
+            Self::scale_to_ten(delay_score / delay_triplets as f64)
+        };
+        let dump = if dump_triplets == 0 {
+            0.0
+        } else {
+            Self::scale_to_ten(dump_score / dump_triplets as f64)
+        };
+        (delay, dump)
     }
 
     pub fn get_row_structure_similarity(
@@ -480,21 +607,10 @@ impl EzManiaKeyPatternJack {
             return 0.0;
         }
 
-        let mut groups: Vec<Vec<ManiaNote>> = Vec::new();
-        let mut group_columns = Vec::new();
+        let max_column = notes.iter().map(|note| note.column).max().unwrap_or(0);
+        let mut groups = vec![Vec::<ManiaNote>::new(); max_column + 1];
         for note in notes {
-            let index = match group_columns
-                .iter()
-                .position(|&column| column == note.column)
-            {
-                Some(index) => index,
-                None => {
-                    group_columns.push(note.column);
-                    groups.push(Vec::new());
-                    groups.len() - 1
-                }
-            };
-            groups[index].push(*note);
+            groups[note.column].push(*note);
         }
 
         let mut total_pairs = 0;
@@ -527,97 +643,7 @@ pub struct EzManiaKeyPatternDelay;
 
 impl EzManiaKeyPatternDelay {
     pub fn compute(rows: &[EzManiaKeyPatternRow], total_columns: usize) -> f64 {
-        if rows.len() < 3 {
-            return 0.0;
-        }
-
-        let mut delay_score = 0.0;
-        let mut analysed_triplets = 0;
-        for index in 1..rows.len() - 1 {
-            let Some(previous) = EzManiaKeyPatternHelper::try_get_adjacent_pattern_metrics(
-                &rows[index - 1],
-                &rows[index],
-                total_columns,
-            ) else {
-                continue;
-            };
-            let Some(next) = EzManiaKeyPatternHelper::try_get_adjacent_pattern_metrics(
-                &rows[index],
-                &rows[index + 1],
-                total_columns,
-            ) else {
-                continue;
-            };
-
-            let fine_timing = EzManiaKeyPatternHelper::get_fine_timing_severity(
-                rows[index - 1].time_ms,
-                rows[index - 1].beat_length_ms,
-            )
-            .max(EzManiaKeyPatternHelper::get_fine_timing_severity(
-                rows[index].time_ms,
-                rows[index].beat_length_ms,
-            ))
-            .max(EzManiaKeyPatternHelper::get_fine_timing_severity(
-                rows[index + 1].time_ms,
-                rows[index + 1].beat_length_ms,
-            ));
-            let fine_density =
-                ((previous.delay_density + next.delay_density) / 2.0).max(fine_timing);
-            if fine_density <= 0.0 {
-                continue;
-            }
-
-            let direction_chaos = if previous.direction != 0
-                && next.direction != 0
-                && previous.direction != next.direction
-            {
-                1.0
-            } else {
-                0.0
-            };
-            let interval_chaos =
-                EzManiaKeyPatternHelper::get_relative_difference(previous.delta_ms, next.delta_ms);
-            let movement_chaos = EzManiaKeyPatternHelper::get_relative_difference(
-                previous.centre_step,
-                next.centre_step,
-            );
-            let structure_chaos =
-                1.0 - (previous.structure_similarity + next.structure_similarity) / 2.0;
-            let spread = previous
-                .normalized_centre_step
-                .max(next.normalized_centre_step);
-
-            let mut dump_like = 0.0;
-            if previous.direction != 0 && previous.direction == next.direction {
-                let interval_uniformity = 1.0 - interval_chaos;
-                let movement_uniformity = 1.0 - movement_chaos;
-                let structure_uniformity =
-                    (previous.structure_similarity + next.structure_similarity) / 2.0;
-                dump_like = (interval_uniformity * 0.45
-                    + movement_uniformity * 0.35
-                    + structure_uniformity * 0.2)
-                    .clamp(0.0, 1.0);
-            }
-
-            let chaos = (direction_chaos * 0.35
-                + interval_chaos * 0.25
-                + movement_chaos * 0.15
-                + structure_chaos * 0.1
-                + spread * 0.15)
-                .clamp(0.0, 1.0);
-            if chaos <= 0.15 {
-                continue;
-            }
-
-            delay_score += fine_density * chaos * (1.0 - dump_like * 0.85);
-            analysed_triplets += 1;
-        }
-
-        if analysed_triplets == 0 {
-            0.0
-        } else {
-            EzManiaKeyPatternHelper::scale_to_ten(delay_score / analysed_triplets as f64)
-        }
+        EzManiaKeyPatternHelper::compute_delay_and_dump(rows, total_columns).0
     }
 }
 
@@ -625,70 +651,7 @@ pub struct EzManiaKeyPatternDump;
 
 impl EzManiaKeyPatternDump {
     pub fn compute(rows: &[EzManiaKeyPatternRow], total_columns: usize) -> f64 {
-        if rows.len() < 3 {
-            return 0.0;
-        }
-
-        let mut dump_score = 0.0;
-        let mut analysed_triplets = 0;
-        for index in 1..rows.len() - 1 {
-            let Some(previous) = EzManiaKeyPatternHelper::try_get_adjacent_pattern_metrics(
-                &rows[index - 1],
-                &rows[index],
-                total_columns,
-            ) else {
-                continue;
-            };
-            let Some(next) = EzManiaKeyPatternHelper::try_get_adjacent_pattern_metrics(
-                &rows[index],
-                &rows[index + 1],
-                total_columns,
-            ) else {
-                continue;
-            };
-
-            if previous.direction == 0
-                || next.direction == 0
-                || previous.direction != next.direction
-            {
-                continue;
-            }
-
-            let interval_uniformity = 1.0
-                - EzManiaKeyPatternHelper::get_relative_difference(
-                    previous.delta_ms,
-                    next.delta_ms,
-                );
-            let movement_uniformity = 1.0
-                - EzManiaKeyPatternHelper::get_relative_difference(
-                    previous.centre_step,
-                    next.centre_step,
-                );
-            let structure_uniformity =
-                (previous.structure_similarity + next.structure_similarity) / 2.0;
-            let density = (previous.dump_density + next.dump_density) / 2.0;
-            let spread = previous
-                .normalized_centre_step
-                .max(next.normalized_centre_step);
-            let triplet_score = density
-                * (interval_uniformity * 0.4
-                    + movement_uniformity * 0.35
-                    + structure_uniformity * 0.2
-                    + spread * 0.05)
-                    .clamp(0.0, 1.0);
-            if triplet_score <= 0.0 {
-                continue;
-            }
-
-            dump_score += triplet_score;
-            analysed_triplets += 1;
-        }
-
-        if analysed_triplets == 0 {
-            0.0
-        } else {
-            EzManiaKeyPatternHelper::scale_to_ten(dump_score / analysed_triplets as f64)
-        }
+        EzManiaKeyPatternHelper::compute_delay_and_dump(rows, total_columns).1
     }
 }
 
@@ -770,14 +733,10 @@ impl EzKeyPatternUnit {
                 EzManiaKeyPatternHelper::beat_length_at(chart, time)
             }),
         );
-        skills.set(
-            EzKeyPatternSkillAxis::Delay,
-            EzManiaKeyPatternDelay::compute(&rows, total_columns),
-        );
-        skills.set(
-            EzKeyPatternSkillAxis::Dump,
-            EzManiaKeyPatternDump::compute(&rows, total_columns),
-        );
+        let (delay, dump) =
+            EzManiaKeyPatternHelper::compute_delay_and_dump(&rows, total_columns);
+        skills.set(EzKeyPatternSkillAxis::Delay, delay);
+        skills.set(EzKeyPatternSkillAxis::Dump, dump);
 
         EzKeyPatternAnalysis {
             relative_skills: skills,
