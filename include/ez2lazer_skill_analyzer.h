@@ -300,6 +300,37 @@ int32_t ez_analyze_keypattern(const uint8_t *input, size_t length, double rate,
 int32_t ez_analyze_ppp(const uint8_t *input, size_t length, double rate, int32_t ruleset_id,
                        EzChartSystemPack *out);
 
+/* Typed note / row ABI: skip host .osu encode and library parse. */
+typedef struct EzManiaNote {
+    double start_time_ms;
+    double end_time_ms;
+    int32_t column;
+    int32_t _pad;
+} EzManiaNote;
+
+typedef struct EzMinaRow {
+    uint32_t column_mask;
+    float time_seconds;
+} EzMinaRow;
+
+typedef struct EzTimingPoint {
+    double time_ms;
+    double beat_length_ms;
+} EzTimingPoint;
+
+int32_t ez_analyze_mina_rows(const EzMinaRow *rows, size_t count, int32_t key_count, double rate,
+                             EzChartSystemPack *out);
+int32_t ez_analyze_ssr_notes(const EzManiaNote *notes, size_t count, int32_t key_count, double od,
+                             double rate, EzChartSystemPack *out);
+int32_t ez_analyze_keypattern_notes(const EzManiaNote *notes, size_t count, int32_t key_count,
+                                    const EzTimingPoint *timing_points, size_t timing_count,
+                                    double rate, EzChartSystemPack *out);
+int32_t ez_analyze_ppp_mania_notes(const EzManiaNote *notes, size_t count, int32_t key_count,
+                                   double rate, EzChartSystemPack *out);
+int32_t ez_analyze_csi_notes(const EzManiaNote *notes, size_t count, int32_t key_count, double bpm,
+                             const EzTimingPoint *timing_points, size_t timing_count, double rate,
+                             EzCsiAnalysis *out);
+
 #ifdef __cplusplus
 }
 #endif
@@ -323,6 +354,9 @@ EZ2LAZER_STATIC_ASSERT(sizeof(EzTargetChartDifficulty) == 24, "EzTargetChartDiff
 EZ2LAZER_STATIC_ASSERT(sizeof(EzChartSkillAxisValue) == 56, "EzChartSkillAxisValue ABI size");
 EZ2LAZER_STATIC_ASSERT(sizeof(EzChartSkillTagValue) == 64, "EzChartSkillTagValue ABI size");
 EZ2LAZER_STATIC_ASSERT(sizeof(EzChartSystemPack) == 1968, "EzChartSystemPack ABI size");
+EZ2LAZER_STATIC_ASSERT(sizeof(EzManiaNote) == 24, "EzManiaNote ABI size");
+EZ2LAZER_STATIC_ASSERT(sizeof(EzMinaRow) == 8, "EzMinaRow ABI size");
+EZ2LAZER_STATIC_ASSERT(sizeof(EzTimingPoint) == 16, "EzTimingPoint ABI size");
 EZ2LAZER_STATIC_ASSERT(offsetof(EzCsiAnalysis, metrics) == 16, "EzCsiAnalysis.metrics ABI offset");
 EZ2LAZER_STATIC_ASSERT(offsetof(EzCsiAnalysis, selected_patterns) == 440, "EzCsiAnalysis.selected_patterns ABI offset");
 EZ2LAZER_STATIC_ASSERT(offsetof(EzCsiAnalysis, all_patterns) == 1208, "EzCsiAnalysis.all_patterns ABI offset");

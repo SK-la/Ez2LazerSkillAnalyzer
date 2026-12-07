@@ -32,6 +32,52 @@ public readonly struct SrNote
     public readonly int TailMs;
 }
 
+/// <summary>Playable Mania note for typed chart-system entry points. Taps use EndTimeMs == StartTimeMs.</summary>
+[StructLayout(LayoutKind.Sequential)]
+public readonly struct ManiaNote
+{
+    public ManiaNote(double startTimeMs, double endTimeMs, int column)
+    {
+        StartTimeMs = startTimeMs;
+        EndTimeMs = endTimeMs;
+        Column = column;
+        _pad = 0;
+    }
+
+    public readonly double StartTimeMs;
+    public readonly double EndTimeMs;
+    public readonly int Column;
+    private readonly int _pad;
+}
+
+/// <summary>One MinaCalc chord row: column mask and time in seconds.</summary>
+[StructLayout(LayoutKind.Sequential)]
+public readonly struct MinaRow
+{
+    public MinaRow(uint columnMask, float timeSeconds)
+    {
+        ColumnMask = columnMask;
+        TimeSeconds = timeSeconds;
+    }
+
+    public readonly uint ColumnMask;
+    public readonly float TimeSeconds;
+}
+
+/// <summary>Uninherited timing point for KeyPattern / CSI note ABI.</summary>
+[StructLayout(LayoutKind.Sequential)]
+public readonly struct TimingPoint
+{
+    public TimingPoint(double timeMs, double beatLengthMs)
+    {
+        TimeMs = timeMs;
+        BeatLengthMs = beatLengthMs;
+    }
+
+    public readonly double TimeMs;
+    public readonly double BeatLengthMs;
+}
+
 /// <summary>SR tuning values. Nonpositive values use the Rust engine defaults.</summary>
 [StructLayout(LayoutKind.Sequential)]
 public readonly struct SrConfig
@@ -259,6 +305,9 @@ public static unsafe class SkillAnalyzer
         RequireOffset<NativeChartSystemPack>(nameof(NativeChartSystemPack.Rate), 16);
         RequireOffset<NativeChartSystemPack>(nameof(NativeChartSystemPack.Axes), 48);
         RequireOffset<NativeChartSystemPack>(nameof(NativeChartSystemPack.Tags), 944);
+        RequireSize<ManiaNote>(24);
+        RequireSize<MinaRow>(8);
+        RequireSize<TimingPoint>(16);
     }
     /// <summary>Calculates native-ruleset difficulty from an in-memory UTF-8 .osu buffer.</summary>
     public static ChartDifficulty ChartDifficulty(ReadOnlySpan<byte> beatmap, double clockRate = 1d)
@@ -332,17 +381,85 @@ public static unsafe class SkillAnalyzer
     public static ChartSystemPack Mina(ReadOnlySpan<byte> beatmap, double rate = 1d)
         => ChartSystem(beatmap, ChartSystemId.Mina, rate);
 
+    /// <summary>Mina chart pack from MinaCalc rows (skips .osu encode/parse).</summary>
+    public static ChartSystemPack Mina(ReadOnlySpan<MinaRow> rows, int keyCount, double rate = 1d)
+    {
+        NativeChartSystemPack output = default;
+        int status;
+        fixed (MinaRow* pinned = rows)
+        {
+            status = NativeMethods.AnalyzeMinaRows(pinned, (nuint)rows.Length, keyCount, rate, &output);
+        }
+
+        ThrowIfFailed("MinaRows", status);
+        return CopyChartSystemPack(in output);
+    }
+
     /// <summary>Sunny/SSR chart pack (axes, skill tags, SunnySR, SunnyPP).</summary>
     public static ChartSystemPack Ssr(ReadOnlySpan<byte> beatmap, double rate = 1d)
         => ChartSystem(beatmap, ChartSystemId.Ssr, rate);
+
+    /// <summary>Sunny/SSR chart pack from playable Mania notes (skips .osu encode/parse).</summary>
+    public static ChartSystemPack Ssr(ReadOnlySpan<ManiaNote> notes, int keyCount, double od, double rate = 1d)
+    {
+        NativeChartSystemPack output = default;
+        int status;
+        fixed (ManiaNote* pinned = notes)
+        {
+            status = NativeMethods.AnalyzeSsrNotes(pinned, (nuint)notes.Length, keyCount, od, rate, &output);
+        }
+
+        ThrowIfFailed("SsrNotes", status);
+        return CopyChartSystemPack(in output);
+    }
 
     /// <summary>KeyPattern (<c>ezpattern</c>) chart pack. Star and PP are always null.</summary>
     public static ChartSystemPack KeyPattern(ReadOnlySpan<byte> beatmap, double rate = 1d)
         => ChartSystem(beatmap, ChartSystemId.KeyPattern, rate);
 
+    /// <summary>KeyPattern chart pack from playable Mania notes (skips .osu encode/parse).</summary>
+    public static ChartSystemPack KeyPattern(
+        ReadOnlySpan<ManiaNote> notes,
+        int keyCount,
+        ReadOnlySpan<TimingPoint> timingPoints,
+        double rate = 1d)
+    {
+        NativeChartSystemPack output = default;
+        int status;
+        fixed (ManiaNote* notesPinned = notes)
+        fixed (TimingPoint* timingPinned = timingPoints)
+        {
+            status = NativeMethods.AnalyzeKeypatternNotes(
+                notesPinned,
+                (nuint)notes.Length,
+                keyCount,
+                timingPinned,
+                (nuint)timingPoints.Length,
+                rate,
+                &output);
+        }
+
+        ThrowIfFailed("KeyPatternNotes", status);
+        return CopyChartSystemPack(in output);
+    }
+
     /// <summary>PPP chart pack for the beatmap's native ruleset, or <paramref name="rulesetId"/> when non-negative.</summary>
     public static ChartSystemPack Ppp(ReadOnlySpan<byte> beatmap, double rate = 1d, int rulesetId = -1)
         => ChartSystem(beatmap, ChartSystemId.Ppp, rate, rulesetId);
+
+    /// <summary>Mania PPP chart pack from playable notes (skips .osu encode/parse).</summary>
+    public static ChartSystemPack PppMania(ReadOnlySpan<ManiaNote> notes, int keyCount, double rate = 1d)
+    {
+        NativeChartSystemPack output = default;
+        int status;
+        fixed (ManiaNote* pinned = notes)
+        {
+            status = NativeMethods.AnalyzePppManiaNotes(pinned, (nuint)notes.Length, keyCount, rate, &output);
+        }
+
+        ThrowIfFailed("PppManiaNotes", status);
+        return CopyChartSystemPack(in output);
+    }
 
     /// <summary>Calculates CSI metrics and patterns for an in-memory Mania .osu buffer.</summary>
     public static CsiAnalysis Csi(ReadOnlySpan<byte> beatmap, double bpm, double rate = 1d)
@@ -357,16 +474,45 @@ public static unsafe class SkillAnalyzer
         }
 
         ThrowIfFailed("Csi", status);
+        return CopyCsiAnalysis(output);
+    }
+
+    /// <summary>CSI metrics and patterns from playable Mania notes (skips .osu encode/parse).</summary>
+    public static CsiAnalysis Csi(
+        ReadOnlySpan<ManiaNote> notes,
+        int keyCount,
+        double bpm,
+        ReadOnlySpan<TimingPoint> timingPoints,
+        double rate = 1d)
+    {
+        NativeCsiAnalysis output = default;
+        int status;
+        fixed (ManiaNote* notesPinned = notes)
+        fixed (TimingPoint* timingPinned = timingPoints)
+        {
+            status = NativeMethods.AnalyzeCsiNotes(
+                notesPinned,
+                (nuint)notes.Length,
+                keyCount,
+                bpm,
+                timingPinned,
+                (nuint)timingPoints.Length,
+                rate,
+                &output);
+        }
+
+        ThrowIfFailed("CsiNotes", status);
+        return CopyCsiAnalysis(output);
+    }
+
+    private static CsiAnalysis CopyCsiAnalysis(NativeCsiAnalysis output)
+    {
         var metrics = new double[CsiMetricCount];
-        CsiPatternValue[] selected;
-        CsiPatternValue[] all;
         double* values = output.Metrics;
         for (int i = 0; i < metrics.Length; i++)
             metrics[i] = values[i];
-        byte* selectedBytes = output.SelectedPatterns;
-        selected = CopyPatterns((NativeCsiPatternValue*)selectedBytes, output.SelectedPatternCount);
-        byte* allBytes = output.AllPatterns;
-        all = CopyPatterns((NativeCsiPatternValue*)allBytes, output.AllPatternCount);
+        CsiPatternValue[] selected = CopyPatterns((NativeCsiPatternValue*)output.SelectedPatterns, output.SelectedPatternCount);
+        CsiPatternValue[] all = CopyPatterns((NativeCsiPatternValue*)output.AllPatterns, output.AllPatternCount);
 
         CsiPatternId? primary = output.PrimaryPatternId == uint.MaxValue ? null : (CsiPatternId)output.PrimaryPatternId;
         return new CsiAnalysis(output.KeyCount, output.NoteCount, output.DurationMs, metrics,
@@ -689,6 +835,21 @@ public static unsafe class SkillAnalyzer
 
         [DllImport(Library, EntryPoint = "ez_analyze_chart_system", CallingConvention = CallingConvention.Cdecl, ExactSpelling = true)]
         internal static extern int AnalyzeChartSystem(byte* input, nuint length, int system, double rate, int rulesetId, NativeChartSystemPack* output);
+
+        [DllImport(Library, EntryPoint = "ez_analyze_mina_rows", CallingConvention = CallingConvention.Cdecl, ExactSpelling = true)]
+        internal static extern int AnalyzeMinaRows(MinaRow* rows, nuint count, int keyCount, double rate, NativeChartSystemPack* output);
+
+        [DllImport(Library, EntryPoint = "ez_analyze_ssr_notes", CallingConvention = CallingConvention.Cdecl, ExactSpelling = true)]
+        internal static extern int AnalyzeSsrNotes(ManiaNote* notes, nuint count, int keyCount, double od, double rate, NativeChartSystemPack* output);
+
+        [DllImport(Library, EntryPoint = "ez_analyze_keypattern_notes", CallingConvention = CallingConvention.Cdecl, ExactSpelling = true)]
+        internal static extern int AnalyzeKeypatternNotes(ManiaNote* notes, nuint count, int keyCount, TimingPoint* timingPoints, nuint timingCount, double rate, NativeChartSystemPack* output);
+
+        [DllImport(Library, EntryPoint = "ez_analyze_ppp_mania_notes", CallingConvention = CallingConvention.Cdecl, ExactSpelling = true)]
+        internal static extern int AnalyzePppManiaNotes(ManiaNote* notes, nuint count, int keyCount, double rate, NativeChartSystemPack* output);
+
+        [DllImport(Library, EntryPoint = "ez_analyze_csi_notes", CallingConvention = CallingConvention.Cdecl, ExactSpelling = true)]
+        internal static extern int AnalyzeCsiNotes(ManiaNote* notes, nuint count, int keyCount, double bpm, TimingPoint* timingPoints, nuint timingCount, double rate, NativeCsiAnalysis* output);
 
         [DllImport(Library, EntryPoint = "ez_calculate_sr", CallingConvention = CallingConvention.Cdecl, ExactSpelling = true)]
         internal static extern int CalculateSr(SrNote* notes, nuint count, int keyCount, double od, double* cross, SrConfig config, NativeSrResult* output);

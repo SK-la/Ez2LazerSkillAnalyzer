@@ -2,7 +2,8 @@ use std::mem::{align_of, offset_of, size_of};
 
 use rust_sr_calculator::analysis_ffi::{
     EzChartDifficulty, EzChartSkillAxisValue, EzChartSkillTagValue, EzChartSystemPack,
-    EzCsiAnalysis, EzCsiPatternValue, EzMinaAxes, EzScoreInput, EzScorePerformance,
+    EzCsiAnalysis, EzCsiPatternValue, EzManiaNote, EzMinaAxes, EzMinaRow, EzScoreInput,
+    EzScorePerformance, EzTimingPoint,
 };
 use rust_sr_calculator::conversion_ffi::EzTargetChartDifficulty;
 use rust_sr_calculator::ffi::{EzSrConfig, EzSrNote, EzSrResult};
@@ -72,6 +73,12 @@ fn exported_struct_layouts_match_the_published_c_abi() {
             align_of::<EzChartSystemPack>()
         ),
         (1968, 8)
+    );
+    assert_eq!((size_of::<EzManiaNote>(), align_of::<EzManiaNote>()), (24, 8));
+    assert_eq!((size_of::<EzMinaRow>(), align_of::<EzMinaRow>()), (8, 4));
+    assert_eq!(
+        (size_of::<EzTimingPoint>(), align_of::<EzTimingPoint>()),
+        (16, 8)
     );
 
     assert_eq!(offset_of!(EzCsiAnalysis, metrics), 16);

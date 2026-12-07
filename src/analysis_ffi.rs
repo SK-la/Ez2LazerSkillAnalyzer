@@ -9,9 +9,10 @@ use crate::calculator::{CalculationError, calculate_difficulty};
 use crate::catch_performance::CatchPerformanceCalculator;
 use crate::csi_features::{EzChartFeatureExtractor, EzManiaChartInput};
 use crate::csi_patterns::{EzPatternAnalysis, EzPatternAnalyzer, LnPatternAxis, RcPatternAxis};
+use crate::mania::ManiaNote;
 use crate::mania_converter::ManiaBeatmapConverter;
 use crate::mania_performance::ManiaPerformanceCalculator;
-use crate::mina::MinaEngine;
+use crate::mina::{MinaEngine, MinaRow};
 use crate::mods::{DifficultyAdjustment, Mod};
 use crate::normalization::normalize;
 use crate::osu_performance::{OsuPerformanceCalculator, OsuPerformanceContext};
@@ -964,6 +965,256 @@ pub unsafe extern "C" fn ez_analyze_ppp(
             out,
         )
     }
+}
+
+/// One playable Mania note for typed chart-system entry points. Taps use `end_time_ms == start_time_ms`.
+#[repr(C)]
+#[derive(Clone, Copy)]
+pub struct EzManiaNote {
+    pub start_time_ms: f64,
+    pub end_time_ms: f64,
+    pub column: i32,
+    pub _pad: i32,
+}
+
+/// One MinaCalc chord row: column mask + time in seconds.
+#[repr(C)]
+#[derive(Clone, Copy)]
+pub struct EzMinaRow {
+    pub column_mask: u32,
+    pub time_seconds: f32,
+}
+
+/// Uninherited timing point used by KeyPattern / CSI note ABI.
+#[repr(C)]
+#[derive(Clone, Copy)]
+pub struct EzTimingPoint {
+    pub time_ms: f64,
+    pub beat_length_ms: f64,
+}
+
+fn copy_mania_notes(notes: *const EzManiaNote, count: usize) -> Option<Vec<ManiaNote>> {
+    if notes.is_null() && count != 0 {
+        return None;
+    }
+    if count == 0 {
+        return Some(Vec::new());
+    }
+    let slice = unsafe { std::slice::from_raw_parts(notes, count) };
+    let mut out = Vec::with_capacity(count);
+    for note in slice {
+        if note.column < 0 || !note.start_time_ms.is_finite() || !note.end_time_ms.is_finite() {
+            return None;
+        }
+        out.push(ManiaNote {
+            start_time_ms: note.start_time_ms,
+            end_time_ms: note.end_time_ms.max(note.start_time_ms),
+            column: note.column as usize,
+        });
+    }
+    Some(out)
+}
+
+fn copy_timing_points(points: *const EzTimingPoint, count: usize) -> Option<Vec<(f64, f64)>> {
+    if points.is_null() && count != 0 {
+        return None;
+    }
+    if count == 0 {
+        return Some(Vec::new());
+    }
+    let slice = unsafe { std::slice::from_raw_parts(points, count) };
+    let mut out = Vec::with_capacity(count);
+    for point in slice {
+        if !point.time_ms.is_finite() || !point.beat_length_ms.is_finite() || point.beat_length_ms <= 0.0
+        {
+            return None;
+        }
+        out.push((point.time_ms, point.beat_length_ms));
+    }
+    Some(out)
+}
+
+fn write_pack(
+    result: Result<crate::chart_system::ChartSystemPack, crate::chart_system::ChartSystemError>,
+    out: *mut EzChartSystemPack,
+) -> i32 {
+    match result {
+        Ok(pack) => {
+            let Some(abi) = pack_to_abi(&pack) else {
+                return CALCULATION_FAILED;
+            };
+            unsafe { out.write(abi) };
+            OK
+        }
+        Err(error) => error.status(),
+    }
+}
+
+/// Mina chart pack from MinaCalc rows (host already joined chords). Skips `.osu` encode/parse.
+///
+/// # Safety
+/// `rows` must reference `count` readable rows when `count > 0`; `out` must be writable.
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn ez_analyze_mina_rows(
+    rows: *const EzMinaRow,
+    count: usize,
+    key_count: i32,
+    rate: f64,
+    out: *mut EzChartSystemPack,
+) -> i32 {
+    if out.is_null() || key_count <= 0 || (rows.is_null() && count != 0) {
+        return INVALID_INPUT;
+    }
+    let mina_rows = if count == 0 {
+        Vec::new()
+    } else {
+        let slice = unsafe { std::slice::from_raw_parts(rows, count) };
+        slice
+            .iter()
+            .map(|row| MinaRow {
+                column_mask: row.column_mask,
+                time_seconds: row.time_seconds,
+            })
+            .collect()
+    };
+    let pack = match crate::chart_system::analyze_mina_rows(&mina_rows, key_count as usize, rate) {
+        Ok(pack) => pack,
+        Err(error) => return error.status(),
+    };
+    // Prefer the shared pack encoder; Mina ids are short and allocation is dominated by wasm.
+    write_pack(Ok(pack), out)
+}
+
+/// SSR chart pack from playable Mania notes. Times are still divided by `rate` inside the engine.
+///
+/// # Safety
+/// `notes` must reference `count` readable notes when `count > 0`; `out` must be writable.
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn ez_analyze_ssr_notes(
+    notes: *const EzManiaNote,
+    count: usize,
+    key_count: i32,
+    od: f64,
+    rate: f64,
+    out: *mut EzChartSystemPack,
+) -> i32 {
+    if out.is_null() || key_count <= 0 {
+        return INVALID_INPUT;
+    }
+    let Some(notes) = copy_mania_notes(notes, count) else {
+        return INVALID_INPUT;
+    };
+    write_pack(
+        crate::chart_system::analyze_ssr_notes(&notes, key_count as usize, od, rate),
+        out,
+    )
+}
+
+/// KeyPattern chart pack from playable Mania notes and uninherited timing points.
+///
+/// # Safety
+/// `notes` / `timing_points` must reference their counts when nonzero; `out` must be writable.
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn ez_analyze_keypattern_notes(
+    notes: *const EzManiaNote,
+    count: usize,
+    key_count: i32,
+    timing_points: *const EzTimingPoint,
+    timing_count: usize,
+    rate: f64,
+    out: *mut EzChartSystemPack,
+) -> i32 {
+    if out.is_null() || key_count <= 0 {
+        return INVALID_INPUT;
+    }
+    let Some(notes) = copy_mania_notes(notes, count) else {
+        return INVALID_INPUT;
+    };
+    let Some(timing) = copy_timing_points(timing_points, timing_count) else {
+        return INVALID_INPUT;
+    };
+    write_pack(
+        crate::chart_system::analyze_keypattern_notes(&notes, key_count as usize, &timing, rate),
+        out,
+    )
+}
+
+/// Mania PPP chart pack from playable notes.
+///
+/// # Safety
+/// `notes` must reference `count` readable notes when `count > 0`; `out` must be writable.
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn ez_analyze_ppp_mania_notes(
+    notes: *const EzManiaNote,
+    count: usize,
+    key_count: i32,
+    rate: f64,
+    out: *mut EzChartSystemPack,
+) -> i32 {
+    if out.is_null() || key_count <= 0 {
+        return INVALID_INPUT;
+    }
+    let Some(notes) = copy_mania_notes(notes, count) else {
+        return INVALID_INPUT;
+    };
+    write_pack(
+        crate::chart_system::analyze_ppp_mania_notes(&notes, key_count as usize, rate),
+        out,
+    )
+}
+
+/// CSI metrics and patterns from playable Mania notes (skips `.osu` encode/parse).
+///
+/// # Safety
+/// `notes` / `timing_points` must reference their counts when nonzero; `out` must be writable.
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn ez_analyze_csi_notes(
+    notes: *const EzManiaNote,
+    count: usize,
+    key_count: i32,
+    bpm: f64,
+    timing_points: *const EzTimingPoint,
+    timing_count: usize,
+    rate: f64,
+    out: *mut EzCsiAnalysis,
+) -> i32 {
+    if out.is_null()
+        || key_count <= 0
+        || !bpm.is_finite()
+        || bpm <= 0.0
+        || !rate.is_finite()
+        || rate <= 0.0
+    {
+        return INVALID_INPUT;
+    }
+    let Some(notes) = copy_mania_notes(notes, count) else {
+        return INVALID_INPUT;
+    };
+    let Some(timing) = copy_timing_points(timing_points, timing_count) else {
+        return INVALID_INPUT;
+    };
+    let total_length_ms = notes
+        .iter()
+        .map(|note| note.end_time_ms)
+        .fold(0.0_f64, f64::max);
+    let input_map = EzManiaChartInput {
+        key_count: key_count as usize,
+        bpm,
+        total_length_ms,
+        notes: &notes,
+        timing_points: &timing,
+    };
+    let features = match EzChartFeatureExtractor::extract(input_map, rate) {
+        Ok(features) => features,
+        Err(_) => return CALCULATION_FAILED,
+    };
+    let analysis = EzPatternAnalyzer::analyze_features(input_map, rate, &features);
+    let result = match csi_analysis(&analysis) {
+        Some(result) => result,
+        None => return CALCULATION_FAILED,
+    };
+    unsafe { out.write(result) };
+    OK
 }
 
 fn pack_to_abi(pack: &crate::chart_system::ChartSystemPack) -> Option<EzChartSystemPack> {
