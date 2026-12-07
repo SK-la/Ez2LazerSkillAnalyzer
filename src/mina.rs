@@ -119,7 +119,8 @@ pub struct MinaRawOutput {
 /// Chart and player skill axes backed by the same MinaCalc module as Ez2Lazer.
 ///
 /// Each instance owns a mutable Wasm store and is safe for concurrent callers through an internal mutex. The
-/// compiled module is cached process-wide; callers with parallel chart jobs should use a small engine pool.
+/// compiled module is cached process-wide. Hot paths should use [`MinaEngine::shared`], which hands out
+/// engines from a small process-wide pool so parallel chart jobs do not serialize on one mutex.
 pub struct MinaEngine {
     instance: std::sync::Mutex<MinaWasmInstance>,
 }
@@ -131,15 +132,29 @@ impl MinaEngine {
         })
     }
 
-    /// Process-wide engine. Avoids re-linking a wasmi Store/Instance per chart call; the compiled
-    /// module is already cached. Compute cost still dominates because wasmi interprets the same
-    /// MinaCalc wasm that Ez2Lazer runs via Wasmtime.
+    /// Process-wide pool entry. Avoids re-linking a wasmi Store/Instance per chart call while keeping
+    /// parallel Mina jobs concurrent. Compute still dominates because wasmi interprets the same
+    /// MinaCalc wasm that Ez2Lazer runs via Wasmtime. Init failures are not cached permanently.
     pub fn shared() -> Result<&'static Self, MinaError> {
-        static ENGINE: std::sync::OnceLock<Result<MinaEngine, String>> = std::sync::OnceLock::new();
-        match ENGINE.get_or_init(|| Self::new().map_err(|error| error.to_string())) {
-            Ok(engine) => Ok(engine),
-            Err(message) => Err(MinaError::Runtime(message.clone())),
+        const POOL_SIZE: usize = 4;
+        static POOL: std::sync::OnceLock<Vec<MinaEngine>> = std::sync::OnceLock::new();
+        static NEXT: std::sync::atomic::AtomicUsize = std::sync::atomic::AtomicUsize::new(0);
+
+        if let Some(pool) = POOL.get() {
+            let index = NEXT.fetch_add(1, std::sync::atomic::Ordering::Relaxed) % pool.len();
+            return Ok(&pool[index]);
         }
+
+        let mut engines = Vec::with_capacity(POOL_SIZE);
+        for _ in 0..POOL_SIZE {
+            engines.push(Self::new()?);
+        }
+        let _ = POOL.set(engines);
+        let pool = POOL
+            .get()
+            .expect("MinaEngine pool is set by this thread or a racing initializer");
+        let index = NEXT.fetch_add(1, std::sync::atomic::Ordering::Relaxed) % pool.len();
+        Ok(&pool[index])
     }
 
     pub fn calculate_chart(
@@ -207,7 +222,7 @@ impl MinaEngine {
         let mut instance = self
             .instance
             .lock()
-            .map_err(|_| MinaError::Runtime("MinaCalc instance mutex was poisoned".to_owned()))?;
+            .unwrap_or_else(|poisoned| poisoned.into_inner());
         match instance.compute(rows, key_count, rate, goal) {
             Ok(output) if is_floor_output(&output.axes) => {
                 let mut fresh = create_instance()?;
