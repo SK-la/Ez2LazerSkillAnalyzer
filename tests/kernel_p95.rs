@@ -1,6 +1,7 @@
 //! Kernel P95 probe (typed inputs, no .osu encode). Not a published API.
-//! cargo test --release --test kernel_p95 -- --nocapture
+//! cargo test --release --test kernel_p95 -- --ignored --nocapture
 
+use std::path::PathBuf;
 use std::time::Instant;
 
 use rust_sr_calculator::chart_system::{analyze_chart_system, ChartSystemId};
@@ -17,8 +18,14 @@ const WARMUP: usize = 5;
 const RUNS: usize = 120;
 
 #[test]
+#[ignore = "manual perf probe"]
 fn report_kernel_p95() {
-    let path = "/tmp/ez-rust-kernel-p95.tsv";
+    let path = std::env::var("EZ_KERNEL_P95_OUT").unwrap_or_else(|_| {
+        PathBuf::from(std::env::temp_dir())
+            .join("ez-rust-kernel-p95.tsv")
+            .to_string_lossy()
+            .into_owned()
+    });
     let mut out = String::from("side\tsystem\tfixture\tmedian_ms\tp95_ms\n");
     for &(keys, hold) in &[(4usize, 0.0), (4, 0.5), (7, 0.0), (7, 0.5)] {
         let fixture = format!("{keys}K hold={hold}");

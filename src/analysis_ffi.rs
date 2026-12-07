@@ -993,7 +993,11 @@ pub struct EzTimingPoint {
     pub beat_length_ms: f64,
 }
 
-fn copy_mania_notes(notes: *const EzManiaNote, count: usize) -> Option<Vec<ManiaNote>> {
+fn copy_mania_notes(
+    notes: *const EzManiaNote,
+    count: usize,
+    key_count: i32,
+) -> Option<Vec<ManiaNote>> {
     if notes.is_null() && count != 0 {
         return None;
     }
@@ -1003,7 +1007,11 @@ fn copy_mania_notes(notes: *const EzManiaNote, count: usize) -> Option<Vec<Mania
     let slice = unsafe { std::slice::from_raw_parts(notes, count) };
     let mut out = Vec::with_capacity(count);
     for note in slice {
-        if note.column < 0 || !note.start_time_ms.is_finite() || !note.end_time_ms.is_finite() {
+        if note.column < 0
+            || note.column >= key_count
+            || !note.start_time_ms.is_finite()
+            || !note.end_time_ms.is_finite()
+        {
             return None;
         }
         out.push(ManiaNote {
@@ -1069,19 +1077,22 @@ pub unsafe extern "C" fn ez_analyze_mina_rows(
         Vec::new()
     } else {
         let slice = unsafe { std::slice::from_raw_parts(rows, count) };
-        slice
-            .iter()
-            .map(|row| MinaRow {
+        let mut converted = Vec::with_capacity(count);
+        for row in slice {
+            if row.column_mask >> key_count != 0 {
+                return INVALID_INPUT;
+            }
+            converted.push(MinaRow {
                 column_mask: row.column_mask,
                 time_seconds: row.time_seconds,
-            })
-            .collect()
+            });
+        }
+        converted
     };
     let pack = match crate::chart_system::analyze_mina_rows(&mina_rows, key_count as usize, rate) {
         Ok(pack) => pack,
         Err(error) => return error.status(),
     };
-    // Prefer the shared pack encoder; Mina ids are short and allocation is dominated by wasm.
     write_pack(Ok(pack), out)
 }
 
@@ -1101,7 +1112,7 @@ pub unsafe extern "C" fn ez_analyze_ssr_notes(
     if out.is_null() || key_count <= 0 {
         return INVALID_INPUT;
     }
-    let Some(notes) = copy_mania_notes(notes, count) else {
+    let Some(notes) = copy_mania_notes(notes, count, key_count) else {
         return INVALID_INPUT;
     };
     write_pack(
@@ -1127,7 +1138,7 @@ pub unsafe extern "C" fn ez_analyze_keypattern_notes(
     if out.is_null() || key_count <= 0 {
         return INVALID_INPUT;
     }
-    let Some(notes) = copy_mania_notes(notes, count) else {
+    let Some(notes) = copy_mania_notes(notes, count, key_count) else {
         return INVALID_INPUT;
     };
     let Some(timing) = copy_timing_points(timing_points, timing_count) else {
@@ -1154,7 +1165,7 @@ pub unsafe extern "C" fn ez_analyze_ppp_mania_notes(
     if out.is_null() || key_count <= 0 {
         return INVALID_INPUT;
     }
-    let Some(notes) = copy_mania_notes(notes, count) else {
+    let Some(notes) = copy_mania_notes(notes, count, key_count) else {
         return INVALID_INPUT;
     };
     write_pack(
@@ -1187,7 +1198,7 @@ pub unsafe extern "C" fn ez_analyze_csi_notes(
     {
         return INVALID_INPUT;
     }
-    let Some(notes) = copy_mania_notes(notes, count) else {
+    let Some(notes) = copy_mania_notes(notes, count, key_count) else {
         return INVALID_INPUT;
     };
     let Some(timing) = copy_timing_points(timing_points, timing_count) else {
@@ -1530,5 +1541,25 @@ mod tests {
         assert_eq!(status, INVALID_INPUT);
         assert_eq!(output.ruleset_id, 42);
         assert_eq!(output.total, 123.0);
+    }
+
+    #[test]
+    fn typed_note_abi_rejects_columns_outside_key_count() {
+        let note = EzManiaNote {
+            start_time_ms: 0.0,
+            end_time_ms: 0.0,
+            column: 4,
+            _pad: 0,
+        };
+        let mut pack = EzChartSystemPack::default();
+        let status = unsafe { ez_analyze_ssr_notes(&note, 1, 4, 8.0, 1.0, &mut pack) };
+        assert_eq!(status, INVALID_INPUT);
+
+        let row = EzMinaRow {
+            column_mask: 1u32 << 4,
+            time_seconds: 0.0,
+        };
+        let status = unsafe { ez_analyze_mina_rows(&row, 1, 4, 1.0, &mut pack) };
+        assert_eq!(status, INVALID_INPUT);
     }
 }
