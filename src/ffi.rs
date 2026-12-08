@@ -117,7 +117,7 @@ pub unsafe extern "C" fn ez_calculate_sr(
 
     let effective_od = if od.is_finite() && od >= 0.0 { od } else { 0.0 };
 
-    match SRCalculator::calculate_with_components(note_seq, key_count, effective_od, cross_slice, config.to_internal()) {
+    match SRCalculator::calculate_with_components(&note_seq, key_count, effective_od, cross_slice, config.to_internal()) {
         Ok(result) => {
             // SAFETY: the caller guarantees `out` is writable.
             unsafe {
@@ -171,5 +171,5 @@ pub fn calculate_notes(notes: &[SrNote], key_count: i32, od: f64, config: SrConf
         })
         .collect();
 
-    SRCalculator::calculate_with_components(normalized, key_count, od, cross, config).ok()
+    SRCalculator::calculate_with_components(&normalized, key_count, od, cross, config).ok()
 }

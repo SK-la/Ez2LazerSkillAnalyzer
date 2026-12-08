@@ -12,7 +12,7 @@ use crate::key_patterns::{EzKeyPatternSkillAxis, EzKeyPatternUnit};
 use crate::mania::ManiaNote;
 use crate::mania_converter::ManiaBeatmapConverter;
 use crate::mania_performance::ManiaPerformanceCalculator;
-use crate::mina::{MinaEngine, MinaError, MAX_KEY_COUNT, MIN_KEY_COUNT};
+use crate::mina::{MinaEngine, MinaError, MinaRow, MAX_KEY_COUNT, MIN_KEY_COUNT};
 use crate::mods::Mod;
 use crate::normalization::normalize;
 use crate::osu_converter::{OsuBeatmapConverter, PlayableObject};
@@ -72,13 +72,13 @@ pub const SKILL_ID_CAPACITY: usize = 48;
 
 #[derive(Clone, Debug, PartialEq)]
 pub struct ChartAxisValue {
-    pub skill_id: String,
+    pub skill_id: &'static str,
     pub value: f64,
 }
 
 #[derive(Clone, Debug, PartialEq)]
 pub struct ChartTagValue {
-    pub tag_id: String,
+    pub tag_id: &'static str,
     pub value: f64,
     pub relative: f64,
 }
@@ -144,11 +144,23 @@ fn analyze_mina(beatmap: &OsuBeatmap, rate: f64) -> Result<ChartSystemPack, Char
         return Err(ChartSystemError::Unrateable);
     }
     let (notes, keys) = mania_notes(beatmap)?;
+    analyze_mina_notes(&notes, keys, rate)
+}
+
+/// Mina pack from already-converted playable notes (skips `.osu` parse).
+pub fn analyze_mina_notes(
+    notes: &[ManiaNote],
+    keys: usize,
+    rate: f64,
+) -> Result<ChartSystemPack, ChartSystemError> {
+    if !rate.is_finite() || !(0.01..=10.0).contains(&rate) {
+        return Err(ChartSystemError::InvalidInput);
+    }
     if !(MIN_KEY_COUNT..=MAX_KEY_COUNT).contains(&keys) {
         return Err(ChartSystemError::Unrateable);
     }
-    let engine = MinaEngine::new().map_err(|_| ChartSystemError::EngineFailed)?;
-    let vector = match engine.calculate_chart(&notes, keys, rate as f32) {
+    let engine = MinaEngine::shared().map_err(|_| ChartSystemError::EngineFailed)?;
+    let vector = match engine.calculate_chart(notes, keys, rate as f32) {
         Ok(vector) => vector,
         Err(MinaError::UnsupportedKeyCount(_)) | Err(MinaError::TooFewRows(_)) => {
             return Err(ChartSystemError::Unrateable);
@@ -160,6 +172,48 @@ fn analyze_mina(beatmap: &OsuBeatmap, rate: f64) -> Result<ChartSystemPack, Char
             return Err(ChartSystemError::EngineFailed);
         }
     };
+    pack_mina_vector(vector, keys, rate, notes.len() as i32)
+}
+
+/// Mina pack from MinaCalc rows (host already joined chords).
+pub fn analyze_mina_rows(
+    rows: &[MinaRow],
+    keys: usize,
+    rate: f64,
+) -> Result<ChartSystemPack, ChartSystemError> {
+    if !rate.is_finite() || !(0.01..=10.0).contains(&rate) {
+        return Err(ChartSystemError::InvalidInput);
+    }
+    if !(MIN_KEY_COUNT..=MAX_KEY_COUNT).contains(&keys) {
+        return Err(ChartSystemError::Unrateable);
+    }
+    let engine = MinaEngine::shared().map_err(|_| ChartSystemError::EngineFailed)?;
+    let vector = match engine.calculate_chart_rows(rows, keys, rate as f32) {
+        Ok(vector) => vector,
+        Err(MinaError::UnsupportedKeyCount(_)) | Err(MinaError::TooFewRows(_)) => {
+            return Err(ChartSystemError::Unrateable);
+        }
+        Err(MinaError::InvalidRate) | Err(MinaError::InvalidGoal) => {
+            return Err(ChartSystemError::InvalidInput);
+        }
+        Err(MinaError::ChordTooWide { .. }) | Err(MinaError::Runtime(_)) => {
+            return Err(ChartSystemError::EngineFailed);
+        }
+    };
+    // Hit count for PP is approximate when only rows are known: one hit per active column bit.
+    let hits = rows
+        .iter()
+        .map(|row| row.column_mask.count_ones() as i32)
+        .sum();
+    pack_mina_vector(vector, keys, rate, hits)
+}
+
+fn pack_mina_vector(
+    vector: crate::skills::SkillVector<EzMinaSkillAxis>,
+    keys: usize,
+    rate: f64,
+    hits: i32,
+) -> Result<ChartSystemPack, ChartSystemError> {
     if is_zero_vector(vector.as_slice()) {
         return Err(ChartSystemError::Unrateable);
     }
@@ -167,7 +221,7 @@ fn analyze_mina(beatmap: &OsuBeatmap, rate: f64) -> Result<ChartSystemPack, Char
     let axes: Vec<_> = EzMinaSkillAxis::ALL
         .iter()
         .map(|axis| ChartAxisValue {
-            skill_id: axis.id().to_owned(),
+            skill_id: axis.id(),
             value: vector.get(*axis),
         })
         .collect();
@@ -180,7 +234,7 @@ fn analyze_mina(beatmap: &OsuBeatmap, rate: f64) -> Result<ChartSystemPack, Char
     );
     let overall = vector.get(EzMinaSkillAxis::Overall);
     let sr = (overall > 0.0 && overall.is_finite()).then_some(overall / MINA_STAR_DIVISOR);
-    let pp = sr.and_then(|star| mania_perfect_pp(star, notes.len() as i32));
+    let pp = sr.and_then(|star| mania_perfect_pp(star, hits));
 
     Ok(ChartSystemPack {
         system: ChartSystemId::Mina,
@@ -199,19 +253,29 @@ fn analyze_ssr(beatmap: &OsuBeatmap, rate: f64) -> Result<ChartSystemPack, Chart
         return Err(ChartSystemError::Unrateable);
     }
     let (notes, keys) = mania_notes(beatmap)?;
-    if !(1..=18).contains(&keys) {
-        return Err(ChartSystemError::Unrateable);
+    let od = beatmap.difficulty.overall_difficulty.unwrap_or(0.0);
+    analyze_ssr_notes(&notes, keys, od, rate)
+}
+
+/// SSR pack from playable notes (skips `.osu` parse). Times are still divided by `rate`.
+pub fn analyze_ssr_notes(
+    notes: &[ManiaNote],
+    keys: usize,
+    od: f64,
+    rate: f64,
+) -> Result<ChartSystemPack, ChartSystemError> {
+    if !rate.is_finite() || !(0.01..=10.0).contains(&rate) {
+        return Err(ChartSystemError::InvalidInput);
     }
-    if notes.is_empty() {
+    if !(1..=18).contains(&keys) || notes.is_empty() {
         return Err(ChartSystemError::Unrateable);
     }
 
-    let od = beatmap.difficulty.overall_difficulty.unwrap_or(0.0);
-    let sr_notes = to_sr_notes(&notes, rate);
+    let sr_notes = to_sr_notes(notes, rate);
     let cross = CrossMatrixProvider::get_matrix(keys as i32)
         .ok_or(ChartSystemError::Unrateable)?;
     let output = SRCalculator::calculate_with_components(
-        sr_notes,
+        &sr_notes,
         keys as i32,
         od,
         cross,
@@ -226,7 +290,7 @@ fn analyze_ssr(beatmap: &OsuBeatmap, rate: f64) -> Result<ChartSystemPack, Chart
     let axes: Vec<_> = EzSunnySrSkillAxis::ALL
         .iter()
         .map(|axis| ChartAxisValue {
-            skill_id: axis.id().to_owned(),
+            skill_id: axis.id(),
             value: sunny.skills.get(*axis),
         })
         .collect();
@@ -263,6 +327,19 @@ fn analyze_keypattern(beatmap: &OsuBeatmap, rate: f64) -> Result<ChartSystemPack
         .filter(|point| point.uninherited)
         .map(|point| (point.time, point.beat_length))
         .collect();
+    analyze_keypattern_notes(&notes, keys, &timing_points, rate)
+}
+
+/// KeyPattern pack from playable notes (skips `.osu` parse). Returns relative 0–10 axes.
+pub fn analyze_keypattern_notes(
+    notes: &[ManiaNote],
+    keys: usize,
+    timing_points: &[(f64, f64)],
+    rate: f64,
+) -> Result<ChartSystemPack, ChartSystemError> {
+    if !rate.is_finite() || !(0.01..=10.0).contains(&rate) {
+        return Err(ChartSystemError::InvalidInput);
+    }
     let beat_length = timing_points
         .first()
         .map(|point| point.1)
@@ -277,27 +354,19 @@ fn analyze_keypattern(beatmap: &OsuBeatmap, rate: f64) -> Result<ChartSystemPack
         key_count: keys,
         bpm,
         total_length_ms,
-        notes: &notes,
-        timing_points: &timing_points,
+        notes,
+        timing_points,
     };
     let analysis = EzKeyPatternUnit::compute(chart);
     if analysis.note_count == 0 {
         return Err(ChartSystemError::Unrateable);
     }
 
-    // Quantify with Sunny when possible so stored axis values match Ez persistence.
-    let sunny_sr = analyze_ssr(beatmap, rate).ok().and_then(|pack| pack.sr);
-    let skills = match sunny_sr
-        .and_then(|sr| EzKeyPatternUnit::build_skills_for_persistence(&analysis, sr))
-    {
-        Some(skills) => skills,
-        None => analysis.relative_skills.clone(),
-    };
-
+    let skills = &analysis.relative_skills;
     let axes: Vec<_> = EzKeyPatternSkillAxis::ALL
         .iter()
         .map(|axis| ChartAxisValue {
-            skill_id: axis.id().to_owned(),
+            skill_id: axis.id(),
             value: skills.get(*axis),
         })
         .collect();
@@ -340,16 +409,28 @@ fn analyze_ppp_mania(beatmap: &OsuBeatmap, rate: f64) -> Result<ChartSystemPack,
         return Err(ChartSystemError::Unrateable);
     }
     let (notes, keys) = mania_notes(beatmap)?;
-    if notes.is_empty() {
+    analyze_ppp_mania_notes(&notes, keys, rate)
+}
+
+/// Mania PPP pack from playable notes (skips `.osu` parse).
+pub fn analyze_ppp_mania_notes(
+    notes: &[ManiaNote],
+    keys: usize,
+    rate: f64,
+) -> Result<ChartSystemPack, ChartSystemError> {
+    if !rate.is_finite() || !(0.01..=10.0).contains(&rate) {
+        return Err(ChartSystemError::InvalidInput);
+    }
+    if notes.is_empty() || keys == 0 {
         return Err(ChartSystemError::Unrateable);
     }
-    let skills = EzPPPMania::calculate(&notes, rate);
+    let skills = EzPPPMania::calculate(notes, rate);
     let star = skills.get(EzPPPManiaSkillAxis::StarRating);
     if !star.is_finite() || star <= 0.0 {
         return Err(ChartSystemError::Unrateable);
     }
     let axes = vec![ChartAxisValue {
-        skill_id: EzPPPManiaSkillAxis::Strain.id().to_owned(),
+        skill_id: EzPPPManiaSkillAxis::Strain.id(),
         value: skills.get(EzPPPManiaSkillAxis::Strain),
     }];
     let tags = skill_tags_from_axes([(
@@ -397,7 +478,7 @@ fn analyze_ppp_osu(
         .copied()
         .filter(|axis| *axis != EzPPPOSUSkillMetric::StarRating)
         .map(|axis| ChartAxisValue {
-            skill_id: axis.id().to_owned(),
+            skill_id: axis.id(),
             value: skills.get(axis),
         })
         .collect();
@@ -461,7 +542,7 @@ fn analyze_ppp_taiko(
         .copied()
         .filter(|axis| *axis != EzPPPTaikoSkillAxis::StarRating)
         .map(|axis| ChartAxisValue {
-            skill_id: axis.id().to_owned(),
+            skill_id: axis.id(),
             value: skills.get(axis),
         })
         .collect();
@@ -519,7 +600,7 @@ fn analyze_ppp_catch(
         return Err(ChartSystemError::Unrateable);
     }
     let axes = vec![ChartAxisValue {
-        skill_id: EzPPPCatchSkillAxis::Movement.id().to_owned(),
+        skill_id: EzPPPCatchSkillAxis::Movement.id(),
         value: skills.get(EzPPPCatchSkillAxis::Movement),
     }];
     let tags = skill_tags_from_axes([(
@@ -614,7 +695,7 @@ fn skill_tags_from_axes(
     let mut tags: Vec<_> = eligible
         .into_iter()
         .map(|(id, value, _)| ChartTagValue {
-            tag_id: id.to_owned(),
+            tag_id: id,
             value,
             relative: if shared_maximum > 0.0 {
                 value / shared_maximum

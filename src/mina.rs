@@ -1,15 +1,16 @@
-//! Ez2Lazer MinaCalc integration using its vendored MIT 0.74.0 WebAssembly engine.
+//! Ez2Lazer MinaCalc integration using its vendored MIT 0.74.0 WebAssembly engine via Wasmtime.
 //!
 //! The binary and provenance are in `resources/EzSkills/`; its cap-lift patch is part of the contract. The
 //! playable Mania converter supplies notes and key count, this module performs Mina's row conversion, then calls
-//! the same eight-axis f32 engine that Ez2Lazer uses. The mutable Wasm store/instance is serialized per engine.
+//! the same eight-axis f32 engine that Ez2Lazer hosts with Wasmtime. The mutable Wasm store/instance is
+//! serialized per engine.
 
 use std::collections::BTreeMap;
 use std::error::Error;
 use std::fmt::{Display, Formatter};
 
 use crate::mania::ManiaNote;
-use crate::skills::{EzMinaSkillAxis, SkillVector};
+use crate::skills::{EzMinaSkillAxis, SkillAxis, SkillVector};
 
 pub const ENGINE_VERSION: &str = "0.74.0";
 pub const MIN_KEY_COUNT: usize = 4;
@@ -119,7 +120,8 @@ pub struct MinaRawOutput {
 /// Chart and player skill axes backed by the same MinaCalc module as Ez2Lazer.
 ///
 /// Each instance owns a mutable Wasm store and is safe for concurrent callers through an internal mutex. The
-/// compiled module is cached process-wide; callers with parallel chart jobs should use a small engine pool.
+/// compiled module is cached process-wide. Hot paths should use [`MinaEngine::shared`], which hands out
+/// engines from a small process-wide pool so parallel chart jobs do not serialize on one mutex.
 pub struct MinaEngine {
     instance: std::sync::Mutex<MinaWasmInstance>,
 }
@@ -131,6 +133,30 @@ impl MinaEngine {
         })
     }
 
+    /// Process-wide pool entry. Avoids re-linking a Wasmtime Store/Instance per chart call while
+    /// keeping parallel Mina jobs concurrent. Init failures are not cached permanently.
+    pub fn shared() -> Result<&'static Self, MinaError> {
+        const POOL_SIZE: usize = 4;
+        static POOL: std::sync::OnceLock<Vec<MinaEngine>> = std::sync::OnceLock::new();
+        static NEXT: std::sync::atomic::AtomicUsize = std::sync::atomic::AtomicUsize::new(0);
+
+        if let Some(pool) = POOL.get() {
+            let index = NEXT.fetch_add(1, std::sync::atomic::Ordering::Relaxed) % pool.len();
+            return Ok(&pool[index]);
+        }
+
+        let mut engines = Vec::with_capacity(POOL_SIZE);
+        for _ in 0..POOL_SIZE {
+            engines.push(Self::new()?);
+        }
+        let _ = POOL.set(engines);
+        let pool = POOL
+            .get()
+            .expect("MinaEngine pool is set by this thread or a racing initializer");
+        let index = NEXT.fetch_add(1, std::sync::atomic::Ordering::Relaxed) % pool.len();
+        Ok(&pool[index])
+    }
+
     pub fn calculate_chart(
         &self,
         notes: &[ManiaNote],
@@ -138,6 +164,16 @@ impl MinaEngine {
         rate: f32,
     ) -> Result<SkillVector<EzMinaSkillAxis>, MinaError> {
         self.calculate(notes, key_count, rate, CHART_GOAL)
+    }
+
+    /// Chart axes from already-converted Mina rows (skips note→row conversion).
+    pub fn calculate_chart_rows(
+        &self,
+        rows: &[MinaRow],
+        key_count: usize,
+        rate: f32,
+    ) -> Result<SkillVector<EzMinaSkillAxis>, MinaError> {
+        self.calculate_prepared_rows(rows, key_count, rate, CHART_GOAL)
     }
 
     pub fn calculate_player(
@@ -181,9 +217,61 @@ impl MinaEngine {
                 return Err(MinaError::ChordTooWide { row: index, count });
             }
         }
-        let output = self.compute_rows(&rows, key_count, rate, goal)?;
-        SkillVector::from_values(output.axes.map(f64::from).to_vec())
-            .map_err(|error| MinaError::Runtime(error.to_string()))
+        self.calculate_prepared_rows(&rows, key_count, rate, goal)
+    }
+
+    fn calculate_prepared_rows(
+        &self,
+        rows: &[MinaRow],
+        key_count: usize,
+        mut rate: f32,
+        goal: f32,
+    ) -> Result<SkillVector<EzMinaSkillAxis>, MinaError> {
+        if !(MIN_KEY_COUNT..=MAX_KEY_COUNT).contains(&key_count) {
+            return Ok(SkillVector::zeros());
+        }
+        if !rate.is_finite() || rate <= 0.0 {
+            rate = 1.0;
+        }
+        if rows.len() < MIN_RATEABLE_ROWS {
+            return Ok(SkillVector::zeros());
+        }
+        for (index, row) in rows.iter().enumerate() {
+            let count = row.column_mask.count_ones();
+            if count > 16 {
+                return Err(MinaError::ChordTooWide { row: index, count });
+            }
+        }
+        let output = self.compute_rows(rows, key_count, rate, goal)?;
+        Ok(SkillVector::from_fn(|axis: EzMinaSkillAxis| {
+            f64::from(output.axes[axis.index()])
+        }))
+    }
+
+    /// Raw chart axes without packing into a [`SkillVector`]. Useful for host/kernel timing.
+    pub fn calculate_chart_raw(
+        &self,
+        rows: &[MinaRow],
+        key_count: usize,
+        rate: f32,
+    ) -> Result<MinaRawOutput, MinaError> {
+        if !(MIN_KEY_COUNT..=MAX_KEY_COUNT).contains(&key_count) {
+            return Ok(MinaRawOutput::default());
+        }
+        let mut rate = rate;
+        if !rate.is_finite() || rate <= 0.0 {
+            rate = 1.0;
+        }
+        if rows.len() < MIN_RATEABLE_ROWS {
+            return Ok(MinaRawOutput::default());
+        }
+        for (index, row) in rows.iter().enumerate() {
+            let count = row.column_mask.count_ones();
+            if count > 16 {
+                return Err(MinaError::ChordTooWide { row: index, count });
+            }
+        }
+        self.compute_rows(rows, key_count, rate, CHART_GOAL)
     }
 
     fn compute_rows(
@@ -196,7 +284,7 @@ impl MinaEngine {
         let mut instance = self
             .instance
             .lock()
-            .map_err(|_| MinaError::Runtime("MinaCalc instance mutex was poisoned".to_owned()))?;
+            .unwrap_or_else(|poisoned| poisoned.into_inner());
         match instance.compute(rows, key_count, rate, goal) {
             Ok(output) if is_floor_output(&output.axes) => {
                 let mut fresh = create_instance()?;
@@ -214,27 +302,29 @@ impl MinaEngine {
 }
 
 struct MinaWasmInstance {
-    store: wasmi::Store<()>,
-    memory: wasmi::Memory,
-    malloc: wasmi::TypedFunc<i32, i32>,
-    free: wasmi::TypedFunc<i32, ()>,
-    compute: wasmi::TypedFunc<(i32, f32, f32, i32, i32, i32, i32), i32>,
+    store: wasmtime::Store<()>,
+    memory: wasmtime::Memory,
+    malloc: wasmtime::TypedFunc<i32, i32>,
+    free: wasmtime::TypedFunc<i32, ()>,
+    compute: wasmtime::TypedFunc<(i32, f32, f32, i32, i32, i32, i32), i32>,
 }
 
 struct CompiledMinaModule {
-    engine: wasmi::Engine,
-    module: wasmi::Module,
+    engine: wasmtime::Engine,
+    module: wasmtime::Module,
 }
 
 fn create_instance() -> Result<MinaWasmInstance, MinaError> {
-    use wasmi::{Caller, Engine, Extern, Linker, Module, Store};
+    use wasmtime::{Caller, Config, Engine, Error, Linker, Module, OptLevel, Store};
 
     static COMPILED: std::sync::OnceLock<Result<CompiledMinaModule, String>> =
         std::sync::OnceLock::new();
     let compiled = COMPILED.get_or_init(|| {
-        let engine = Engine::default();
+        let mut config = Config::new();
+        config.cranelift_opt_level(OptLevel::Speed);
+        let engine = Engine::new(&config).map_err(|error| error.to_string())?;
         let wasm = include_bytes!("../resources/EzSkills/minaclac-74.0.wasm");
-        let module = Module::new(&engine, &mut &wasm[..]).map_err(|error| error.to_string())?;
+        let module = Module::new(&engine, &wasm[..]).map_err(|error| error.to_string())?;
         Ok(CompiledMinaModule { engine, module })
     });
     let compiled = compiled
@@ -245,7 +335,7 @@ fn create_instance() -> Result<MinaWasmInstance, MinaError> {
     let mut linker = Linker::<()>::new(engine);
 
     fn zero_i32(caller: &mut Caller<'_, ()>, pointer: i32) {
-        if let Some(Extern::Memory(memory)) = caller.get_export("memory") {
+        if let Some(memory) = caller.get_export("memory").and_then(|export| export.into_memory()) {
             let _ = memory.write(caller, pointer as usize, &0_i32.to_le_bytes());
         }
     }
@@ -278,7 +368,9 @@ fn create_instance() -> Result<MinaWasmInstance, MinaError> {
             "wasi_snapshot_preview1",
             "fd_seek",
             |mut caller: Caller<'_, ()>, _fd: i32, _offset: i64, _whence: i32, result: i32| {
-                if let Some(Extern::Memory(memory)) = caller.get_export("memory") {
+                if let Some(memory) =
+                    caller.get_export("memory").and_then(|export| export.into_memory())
+                {
                     let _ = memory.write(&mut caller, result as usize, &0_i64.to_le_bytes());
                 }
                 0_i32
@@ -304,8 +396,8 @@ fn create_instance() -> Result<MinaWasmInstance, MinaError> {
         )
         .map_err(|error| MinaError::Runtime(error.to_string()))?;
     linker
-        .func_wrap("env", "_abort_js", || -> Result<(), wasmi::Error> {
-            Err(wasmi::Error::new("MinaCalc called abort"))
+        .func_wrap("env", "_abort_js", || -> Result<(), Error> {
+            Err(Error::msg("MinaCalc called abort"))
         })
         .map_err(|error| MinaError::Runtime(error.to_string()))?;
     linker
@@ -316,7 +408,10 @@ fn create_instance() -> Result<MinaWasmInstance, MinaError> {
             "env",
             "emscripten_resize_heap",
             |mut caller: Caller<'_, ()>, requested: i32| -> i32 {
-                let Some(Extern::Memory(memory)) = caller.get_export("memory") else {
+                let Some(memory) = caller
+                    .get_export("memory")
+                    .and_then(|export| export.into_memory())
+                else {
                     return 0;
                 };
                 let requested = requested as u32 as u64;
@@ -332,12 +427,9 @@ fn create_instance() -> Result<MinaWasmInstance, MinaError> {
 
     let mut store = Store::new(engine, ());
     let instance = linker
-        .instantiate_and_start(&mut store, module)
+        .instantiate(&mut store, module)
         .map_err(|error| MinaError::Runtime(format!("module instantiation failed: {error}")))?;
-    if let Some(constructors) = instance
-        .get_typed_func::<(), ()>(&mut store, "__wasm_call_ctors")
-        .ok()
-    {
+    if let Ok(constructors) = instance.get_typed_func::<(), ()>(&mut store, "__wasm_call_ctors") {
         constructors
             .call(&mut store, ())
             .map_err(|error| MinaError::Runtime(error.to_string()))?;
