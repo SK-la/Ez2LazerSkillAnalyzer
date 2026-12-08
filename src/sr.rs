@@ -1113,30 +1113,13 @@ impl SRCalculator {
             &ln_release_alloc[..],
             &anchor_alloc[..],
         ];
-        let (sr, mut components) = if std::env::var_os("SSR_PROFILE").is_some() {
-            let t_fin = std::time::Instant::now();
-            let out = Self::finalise_sr_with_components(
-                &d_all,
-                &allocs,
-                &effective_weights,
-                note_boost,
-                config.rescale_threshold,
-            );
-            eprintln!(
-                "SSR_STAGE finalise_sr_with_components_1pass {:.3}ms n={}",
-                t_fin.elapsed().as_secs_f64() * 1000.0,
-                n
-            );
-            out
-        } else {
-            Self::finalise_sr_with_components(
-                &d_all,
-                &allocs,
-                &effective_weights,
-                note_boost,
-                config.rescale_threshold,
-            )
-        };
+        let (sr, mut components) = Self::finalise_sr_with_components(
+            &d_all,
+            &allocs,
+            &effective_weights,
+            note_boost,
+            config.rescale_threshold,
+        );
 
         Self::normalise_components(sr, &mut components);
 

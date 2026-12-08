@@ -1,7 +1,10 @@
 //! SSR hold (LN) wall-time + precision gate.
 //!
-//! Default: SR vs tip `5901ad3` within 0.005; components match the single-pass fused goldens
-//! (also ≤0.005). Tip 6-sort radar drift is reported for documentation.
+//! Owner-directed single-pass finalise (no 6× per-component `finalise_difficulty`):
+//! - `sr` must match tip `5901ad3` within [`ABS_EPS`].
+//! - Components use power-mean-share semantics; fused goldens catch regressions of that path.
+//! - Tip (legacy 6-sort) component drift is intentional and asserted ≤ [`TIP_COMP_DRIFT_MAX`].
+//!
 //! Manual P95: `cargo test --release --test ssr_hold_profile -- --ignored --nocapture`
 
 use std::time::Instant;
@@ -10,11 +13,13 @@ use rust_sr_calculator::cross_matrix::CrossMatrixProvider;
 use rust_sr_calculator::sr::{SrConfig, SrOutput, SRCalculator, COMPONENT_COUNT};
 
 const ABS_EPS: f64 = 0.005;
+/// Max abs drift vs tip `5901ad3` 6-sort radar after the intentional single-pass redesign.
+/// Measured worst on these fixtures is 0.15 (4K hold=0.5 Anchor); keep a one-cent headroom.
+const TIP_COMP_DRIFT_MAX: f64 = 0.16;
 const RUNS: usize = 48;
 const WARMUP: usize = 4;
 
-/// Tip `5901ad3` outputs (6× component finalise). SR is still the precision anchor; component columns
-/// document legacy-radar drift after the single-pass redesign.
+/// Tip `5901ad3` outputs (legacy 6× component finalise).
 const TIP_4K_HOLD0: (f64, [f64; COMPONENT_COUNT]) =
     (4.019114610319_f64, [2.59, 4.02, 2.93, 0.0, 0.0, 0.0]);
 const TIP_4K_HOLD05: (f64, [f64; COMPONENT_COUNT]) =
@@ -120,7 +125,7 @@ fn measure(keys: usize, hold: f64) -> (f64, f64, f64, SrOutput) {
 }
 
 #[test]
-fn ssr_hold_sr_matches_tip_and_fused_components_stable() {
+fn ssr_hold_single_pass_precision_gates() {
     let cases = [
         ("4K hold=0", run_ssr(4, 0.0), TIP_4K_HOLD0, FUSED_4K_HOLD0),
         ("4K hold=0.5", run_ssr(4, 0.5), TIP_4K_HOLD05, FUSED_4K_HOLD05),
@@ -140,14 +145,21 @@ fn ssr_hold_sr_matches_tip_and_fused_components_stable() {
         );
         assert!(
             sr_err <= ABS_EPS,
-            "{label} SR abs error {sr_err} > {ABS_EPS}"
+            "{label} SR abs error {sr_err} > {ABS_EPS} vs tip 5901ad3"
         );
         assert!(
             fused_err <= ABS_EPS,
-            "{label} fused component abs error {fused_err} > {ABS_EPS}"
+            "{label} fused component regression {fused_err} > {ABS_EPS}"
+        );
+        // Intentional: single-pass power-mean radar ≠ tip 6-sort finalise within ABS_EPS.
+        assert!(
+            tip_comp_err <= TIP_COMP_DRIFT_MAX,
+            "{label} tip component drift {tip_comp_err} > intentional max {TIP_COMP_DRIFT_MAX}"
         );
     }
-    eprintln!("PREC|tip_component_drift_max={worst_tip_comp:.6} (legacy 6-sort radar; single-pass redesign)");
+    eprintln!(
+        "PREC|tip_component_drift_max={worst_tip_comp:.6} (intentional single-pass; gate ≤ {TIP_COMP_DRIFT_MAX})"
+    );
 }
 
 #[test]
