@@ -19,7 +19,7 @@ typedef struct EzSrNote {
 
 typedef struct EzSrResult {
     double sr;
-    double components[6]; /* Bracket, Jack, Burst, LongNoteUsage, LongNoteRelease, Anchor. */
+    double components[6]; /* Legacy field name: independent Bracket, Jack, Burst, LN Hold, LN Release, Anchor skills. */
     uint32_t component_count;
 } EzSrResult;
 

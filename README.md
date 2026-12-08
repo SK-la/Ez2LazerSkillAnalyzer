@@ -47,6 +47,10 @@ Failure statuses for packs:
 
 All byte-input functions take a pointer and length, do not require JSON, and leave output structures untouched on failure. The older `ez_calculate_sr_for_file` export accepts UTF-8 path bytes and remains for compatibility; new callers should prefer the in-memory byte APIs.
 
+Sunny SSR now computes six feature-domain skill ratings before combining them into performance and applying global star scaling. The performance aggregate is `1.203 * (Bracket + norm_1.5(Jack, Burst, Anchor) + 0.25 * norm_1.5(LN Hold, LN Release))`; the note-count and high-rating adjustments are then applied once to the aggregate. In the legacy `ez_calculate_sr` result, the fixed `components[6]` ABI field remains in the same order and size; its values are skill ratings rather than shares clamped to the total star rating. Rust callers can use `SrOutput::skills()` and `SRCalculator::calculate_with_skills`.
+
+Large SSR corner sets use an adaptive weighted histogram for percentile selection; fifth-power weighted moments remain exact. Small inputs use exact sorting.
+
 ### Known parity gaps
 
 - KeyPattern's full `EzKeyPatternAxis` enum includes additional meta ids (Chordstream, Burst, Anchor, LN Hold/Release, LN%, Tech, Stream). This library currently produces the five persisted radar axes Ez stores (`Bracket`, `Chord`, `Jack`, `Delay`, `Dump`); LN% remains a display-only derived spoke.
@@ -110,4 +114,4 @@ dotnet add package Ez2LazerSkillAnalyzer
 
 The package is also on the repository owner’s GitHub Packages feed (`dotnet add package Ez2LazerSkillAnalyzer --source github`; authentication required). The NuGet version omits the leading `v` from the release tag.
 
-Automated nuget.org publish uses [Trusted Publishing](https://learn.microsoft.com/en-us/nuget/nuget-org/trusted-publishing): configure a policy on nuget.org for workflow `release.yml` (no long-lived API keys in the repo). To push an existing Release `.nupkg` without rebuilding, run the **Release native libraries and NuGet package** workflow manually with `release_tag` (for example `v0.1.0-preview.2`).
+Automated nuget.org publish uses [Trusted Publishing](https://learn.microsoft.com/en-us/nuget/nuget-org/trusted-publishing): configure a policy on nuget.org for workflow `release.yml` (no long-lived API keys in the repo). To push an existing Release `.nupkg` without rebuilding, run the **Release native libraries and NuGet package** workflow manually with `release_tag` (for example `v0.1.0-preview.5`).

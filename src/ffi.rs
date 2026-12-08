@@ -6,12 +6,12 @@
 //!
 //! Layout rules:
 //! * `EzSrNote` is 12 bytes, all `i32`, with `tail = -1` for a tap.
-//! * `EzSrResult` is `f64` + a fixed component array, so adding a component later does not change the struct size
-//!   the host marshals; the host reads `component_count` and maps order to meaning.
+//! * `EzSrResult` is `f64` + a fixed skill array. The legacy `components` field name and order remain unchanged
+//!   so existing hosts keep the same 64-byte layout.
 //! * Every entry returns `0` on success and a negative code on failure; output is only written on success.
 
 use crate::cross_matrix::CrossMatrixProvider;
-use crate::sr::{SrConfig, SrNote, SrOutput, SRCalculator, COMPONENT_COUNT};
+use crate::sr::{SrConfig, SrNote, SrOutput, SRCalculator, COMPONENT_COUNT, SKILL_COUNT};
 
 /// A note as the host encodes it: column, head time, tail time (`-1` for a tap). All milliseconds.
 #[repr(C)]
@@ -22,7 +22,7 @@ pub struct EzSrNote {
     pub tail: i32,
 }
 
-/// Result payload. `components` is in the order `Bracket, Jack, Burst, LongNoteUsage, LongNoteRelease, Anchor`.
+/// Result payload. The legacy `components` field contains independent skills in canonical SSR axis order.
 #[repr(C)]
 #[derive(Clone, Copy)]
 pub struct EzSrResult {
@@ -69,7 +69,7 @@ impl EzSrConfig {
     }
 }
 
-/// Rating plus components for `count` notes.
+/// Star rating and independent skills for `count` notes.
 ///
 /// The times are already in the rated time base: the host applies its clock-rate division and rounds to whole
 /// milliseconds before calling, so there is exactly one rounding rule and this module never re-derives it.
@@ -117,13 +117,19 @@ pub unsafe extern "C" fn ez_calculate_sr(
 
     let effective_od = if od.is_finite() && od >= 0.0 { od } else { 0.0 };
 
-    match SRCalculator::calculate_with_components(&note_seq, key_count, effective_od, cross_slice, config.to_internal()) {
+    match SRCalculator::calculate_with_skills(
+        &note_seq,
+        key_count,
+        effective_od,
+        cross_slice,
+        config.to_internal(),
+    ) {
         Ok(result) => {
             // SAFETY: the caller guarantees `out` is writable.
             unsafe {
                 *out = EzSrResult {
                     sr: result.sr,
-                    components: result.components,
+                    components: *result.skills(),
                     component_count: COMPONENT_COUNT as u32,
                 };
             }
@@ -152,9 +158,14 @@ pub extern "C" fn ez_get_sr_cross_matrix_length(key_count: i32) -> usize {
     CrossMatrixProvider::get_matrix(key_count).map(|m| m.len()).unwrap_or(0)
 }
 
-/// Number of components a successful call writes.
+/// Number of skill ratings a successful call writes.
 pub fn component_count() -> usize {
     COMPONENT_COUNT
+}
+
+/// Number of independent skill ratings returned by a successful call.
+pub fn skill_count() -> usize {
+    SKILL_COUNT
 }
 
 /// Convenience wrapper for Rust-side tests and tools; the C ABI above is what the host calls.
@@ -171,5 +182,5 @@ pub fn calculate_notes(notes: &[SrNote], key_count: i32, od: f64, config: SrConf
         })
         .collect();
 
-    SRCalculator::calculate_with_components(&normalized, key_count, od, cross, config).ok()
+    SRCalculator::calculate_with_skills(&normalized, key_count, od, cross, config).ok()
 }

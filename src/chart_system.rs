@@ -274,7 +274,7 @@ pub fn analyze_ssr_notes(
     let sr_notes = to_sr_notes(notes, rate);
     let cross = CrossMatrixProvider::get_matrix(keys as i32)
         .ok_or(ChartSystemError::Unrateable)?;
-    let output = SRCalculator::calculate_with_components(
+    let output = SRCalculator::calculate_with_skills(
         &sr_notes,
         keys as i32,
         od,

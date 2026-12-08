@@ -1,13 +1,12 @@
-//! Typed chart-skill and radar projection for the Sunny SR4 component pass.
+//! Typed chart-skill and radar projection for Sunny SSR.
 //!
-//! [`crate::sr::SRCalculator`] computes the six component ratings alongside the total SR. This
-//! module exposes those values using the same stable axes as Ez2Lazer without converting them to
-//! a string-keyed map or requiring UI types.
+//! [`crate::sr::SRCalculator`] computes six independent skill ratings and aggregates them into the
+//! total SR. This module exposes those values using the stable Ez2Lazer axes.
 
 use crate::skills::{EzSunnySrSkillAxis, SkillAxis, SkillVector};
 use crate::sr::{COMPONENT_COUNT, SrOutput};
 
-/// One validated Sunny SR component set, ready for chart storage or radar display.
+/// One validated Sunny SR skill vector, ready for chart storage or radar display.
 #[derive(Clone, Debug, PartialEq)]
 pub struct EzSunnySrSkillResult {
     pub star_rating: f64,
@@ -15,9 +14,9 @@ pub struct EzSunnySrSkillResult {
 }
 
 impl EzSunnySrSkillResult {
-    /// Projects the component layout returned by the SR core into Ez2Lazer axis order.
+    /// Projects the skill values returned by the SR core into Ez2Lazer axis order.
     pub fn from_sr_output(output: &SrOutput) -> Option<Self> {
-        let skills = SkillVector::from_values(output.components.to_vec()).ok()?;
+        let skills = SkillVector::from_values(output.skills().to_vec()).ok()?;
 
         if !output.sr.is_finite() || output.sr < 0.0 || !skills.is_complete() {
             return None;
@@ -97,7 +96,7 @@ mod tests {
     use crate::skills::SkillAxis;
 
     #[test]
-    fn output_components_map_to_the_persisted_sunny_axis_order() {
+    fn output_skills_map_to_the_persisted_sunny_axis_order() {
         let output = SrOutput {
             sr: 7.25,
             components: [1.1, 2.2, 3.3, 4.4, 5.5, 6.6],

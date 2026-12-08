@@ -64,7 +64,7 @@ fn report_kernel_p95() {
                 (n.column as i32, head, tail)
             })
             .collect();
-        let _ = SRCalculator::calculate_with_components(
+        let _ = SRCalculator::calculate_with_skills(
             &sr_notes,
             keys as i32,
             8.0,
@@ -73,7 +73,7 @@ fn report_kernel_p95() {
         )
         .unwrap();
         let (med, p95) = measure(WARMUP, RUNS, || {
-            let _ = SRCalculator::calculate_with_components(
+            let _ = SRCalculator::calculate_with_skills(
                 &sr_notes,
                 keys as i32,
                 8.0,

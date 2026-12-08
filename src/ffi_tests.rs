@@ -1,16 +1,20 @@
 //! Checks the C ABI contract and the properties the host depends on: the notes it passes are the notes rated,
-//! the cross matrix is the caller's, and every component is a real share of the rating.
+//! the cross matrix is the caller's, and SSR skills are produced before global star scaling.
 
 use crate::cross_matrix::CrossMatrixProvider;
 use crate::ffi::*;
-use crate::sr::{SrConfig, SRCalculator, COMPONENT_COUNT};
+use crate::sr::{COMPONENT_COUNT, SRCalculator, SrConfig};
 
 fn stream(keys: i32, rows: i32) -> Vec<EzSrNote> {
     let mut notes = Vec::new();
     let mut time = 500;
 
     for row in 0..rows {
-        notes.push(EzSrNote { col: row % keys, head: time, tail: -1 });
+        notes.push(EzSrNote {
+            col: row % keys,
+            head: time,
+            tail: -1,
+        });
         time += 120;
     }
 
@@ -22,7 +26,11 @@ fn hold_chart(keys: i32, rows: i32) -> Vec<EzSrNote> {
     let mut time = 500;
 
     for row in 0..rows {
-        notes.push(EzSrNote { col: row % keys, head: time, tail: time + 300 });
+        notes.push(EzSrNote {
+            col: row % keys,
+            head: time,
+            tail: time + 300,
+        });
         time += 140;
     }
 
@@ -39,7 +47,11 @@ fn dense_chart(keys: i32, rows: i32) -> Vec<EzSrNote> {
         for _note in 0..keys {
             seed = seed.wrapping_mul(1_103_515_245).wrapping_add(12_345);
             let col = (seed >> 16).rem_euclid(keys as i64) as i32;
-            notes.push(EzSrNote { col, head: time, tail: time + 120 });
+            notes.push(EzSrNote {
+                col,
+                head: time,
+                tail: time + 120,
+            });
         }
 
         time += 90;
@@ -50,7 +62,11 @@ fn dense_chart(keys: i32, rows: i32) -> Vec<EzSrNote> {
 
 fn call(notes: &[EzSrNote], keys: i32, od: f64) -> (i32, EzSrResult) {
     let cross = CrossMatrixProvider::get_matrix(keys).expect("supported key count");
-    let mut out = EzSrResult { sr: 0.0, components: [0.0; COMPONENT_COUNT], component_count: 0 };
+    let mut out = EzSrResult {
+        sr: 0.0,
+        components: [0.0; COMPONENT_COUNT],
+        component_count: 0,
+    };
 
     let code = unsafe {
         ez_calculate_sr(
@@ -59,7 +75,10 @@ fn call(notes: &[EzSrNote], keys: i32, od: f64) -> (i32, EzSrResult) {
             keys,
             od,
             cross.as_ptr(),
-            EzSrConfig { rescale_threshold: 8.0, ln_multiplier: 5.5 },
+            EzSrConfig {
+                rescale_threshold: 8.0,
+                ln_multiplier: 5.5,
+            },
             &mut out,
         )
     };
@@ -73,7 +92,11 @@ fn rate_adjust(notes: &[EzSrNote], rate: f64) -> Vec<EzSrNote> {
         .map(|n| EzSrNote {
             col: n.col,
             head: (n.head as f64 / rate).round() as i32,
-            tail: if n.tail < 0 { -1 } else { (n.tail as f64 / rate).round() as i32 },
+            tail: if n.tail < 0 {
+                -1
+            } else {
+                (n.tail as f64 / rate).round() as i32
+            },
         })
         .collect()
 }
@@ -107,7 +130,11 @@ fn odd_key_counts_use_the_borrowed_tables() {
 fn unsupported_input_is_reported_without_touching_output() {
     let notes = stream(4, 32);
     let cross = CrossMatrixProvider::get_matrix(4).unwrap();
-    let mut out = EzSrResult { sr: 7.0, components: [7.0; COMPONENT_COUNT], component_count: 9 };
+    let mut out = EzSrResult {
+        sr: 7.0,
+        components: [7.0; COMPONENT_COUNT],
+        component_count: 9,
+    };
 
     let code = unsafe {
         ez_calculate_sr(
@@ -116,7 +143,10 @@ fn unsupported_input_is_reported_without_touching_output() {
             19,
             8.0,
             cross.as_ptr(),
-            EzSrConfig { rescale_threshold: 8.0, ln_multiplier: 5.5 },
+            EzSrConfig {
+                rescale_threshold: 8.0,
+                ln_multiplier: 5.5,
+            },
             &mut out,
         )
     };
@@ -154,13 +184,20 @@ fn clock_rate_scales_the_rated_times() {
 
     assert_eq!(normal.0, EZ_SR_OK);
     assert_eq!(faster.0, EZ_SR_OK);
-    assert!(faster.1.sr > normal.1.sr, "1.5x should rate higher than 1.0x");
+    assert!(
+        faster.1.sr > normal.1.sr,
+        "1.5x should rate higher than 1.0x"
+    );
 }
 
 #[test]
 fn the_cross_matrix_argument_is_actually_used() {
     let notes = stream(4, 64);
-    let mut out = EzSrResult { sr: 0.0, components: [0.0; COMPONENT_COUNT], component_count: 0 };
+    let mut out = EzSrResult {
+        sr: 0.0,
+        components: [0.0; COMPONENT_COUNT],
+        component_count: 0,
+    };
 
     let normal = CrossMatrixProvider::get_matrix(4).unwrap().to_vec();
     let mut flat = normal.clone();
@@ -168,16 +205,35 @@ fn the_cross_matrix_argument_is_actually_used() {
         *value = 0.0;
     }
 
-    let config = EzSrConfig { rescale_threshold: 8.0, ln_multiplier: 5.5 };
+    let config = EzSrConfig {
+        rescale_threshold: 8.0,
+        ln_multiplier: 5.5,
+    };
 
     let base = unsafe {
-        ez_calculate_sr(notes.as_ptr(), notes.len(), 4, 8.0, normal.as_ptr(), config, &mut out)
+        ez_calculate_sr(
+            notes.as_ptr(),
+            notes.len(),
+            4,
+            8.0,
+            normal.as_ptr(),
+            config,
+            &mut out,
+        )
     };
     assert_eq!(base, EZ_SR_OK);
     let base_sr = out.sr;
 
     let flat_code = unsafe {
-        ez_calculate_sr(notes.as_ptr(), notes.len(), 4, 8.0, flat.as_ptr(), config, &mut out)
+        ez_calculate_sr(
+            notes.as_ptr(),
+            notes.len(),
+            4,
+            8.0,
+            flat.as_ptr(),
+            config,
+            &mut out,
+        )
     };
     assert_eq!(flat_code, EZ_SR_OK);
     let flat_sr = out.sr;
@@ -194,7 +250,11 @@ fn negative_cross_coefficient_is_rejected() {
     let mut bad = CrossMatrixProvider::get_matrix(4).unwrap().to_vec();
     bad[2] = -0.5;
 
-    let mut out = EzSrResult { sr: 0.0, components: [0.0; COMPONENT_COUNT], component_count: 0 };
+    let mut out = EzSrResult {
+        sr: 0.0,
+        components: [0.0; COMPONENT_COUNT],
+        component_count: 0,
+    };
 
     let code = unsafe {
         ez_calculate_sr(
@@ -203,7 +263,10 @@ fn negative_cross_coefficient_is_rejected() {
             4,
             8.0,
             bad.as_ptr(),
-            EzSrConfig { rescale_threshold: 8.0, ln_multiplier: 5.5 },
+            EzSrConfig {
+                rescale_threshold: 8.0,
+                ln_multiplier: 5.5,
+            },
             &mut out,
         )
     };
@@ -212,32 +275,53 @@ fn negative_cross_coefficient_is_rejected() {
 }
 
 #[test]
-fn components_are_bounded_by_the_rating() {
+fn skill_ratings_are_finite_and_nonnegative() {
     for (keys, notes) in [(4, hold_chart(4, 200)), (7, stream(7, 300))] {
         let (code, out) = call(&notes, keys, 8.0);
         assert_eq!(code, EZ_SR_OK);
 
-        let mut max_component = 0.0_f64;
-
         for value in out.components {
-            assert!(value.is_finite(), "{keys}k component is not finite: {value}");
-            assert!(value >= 0.0, "{keys}k component is negative: {value}");
-            // Components are published rounded to two decimals after being clamped to the rating, so a component
-            // may sit up to half a rounding step above it. The host's reference does the same.
-            assert!(
-                value <= out.sr + 0.005,
-                "{keys}k component {value} exceeds the rating {} beyond a rounding step",
-                out.sr
-            );
-            max_component = max_component.max(value);
+            assert!(value.is_finite(), "{keys}k skill is not finite: {value}");
+            assert!(value >= 0.0, "{keys}k skill is negative: {value}");
         }
-
-        assert!(
-            (max_component - out.sr).abs() < 0.005,
-            "{keys}k largest component {max_component} should sit at the rating {} after normalisation",
-            out.sr
-        );
     }
+}
+
+#[test]
+fn global_star_rescaling_does_not_change_skill_ratings() {
+    let notes = dense_chart(4, 900);
+    let cross = CrossMatrixProvider::get_matrix(4).unwrap();
+
+    let rate_with_threshold = |threshold: f64| {
+        let mut out = EzSrResult {
+            sr: 0.0,
+            components: [0.0; COMPONENT_COUNT],
+            component_count: 0,
+        };
+        let code = unsafe {
+            ez_calculate_sr(
+                notes.as_ptr(),
+                notes.len(),
+                4,
+                8.0,
+                cross.as_ptr(),
+                EzSrConfig {
+                    rescale_threshold: threshold,
+                    ln_multiplier: 5.5,
+                },
+                &mut out,
+            )
+        };
+        assert_eq!(code, EZ_SR_OK);
+        out
+    };
+
+    let low_threshold = rate_with_threshold(5.0);
+    let high_threshold = rate_with_threshold(10.0);
+
+    assert!(low_threshold.sr > 10.0);
+    assert!(high_threshold.sr > low_threshold.sr);
+    assert_eq!(low_threshold.components, high_threshold.components);
 }
 
 #[test]
@@ -245,17 +329,41 @@ fn tunables_change_the_rating() {
     let notes = hold_chart(4, 200);
     let cross = CrossMatrixProvider::get_matrix(4).unwrap();
 
-    let mut ez = EzSrResult { sr: 0.0, components: [0.0; COMPONENT_COUNT], component_count: 0 };
-    let mut legacy = EzSrResult { sr: 0.0, components: [0.0; COMPONENT_COUNT], component_count: 0 };
+    let mut ez = EzSrResult {
+        sr: 0.0,
+        components: [0.0; COMPONENT_COUNT],
+        component_count: 0,
+    };
+    let mut legacy = EzSrResult {
+        sr: 0.0,
+        components: [0.0; COMPONENT_COUNT],
+        component_count: 0,
+    };
 
     unsafe {
         ez_calculate_sr(
-            notes.as_ptr(), notes.len(), 4, 8.0, cross.as_ptr(),
-            EzSrConfig { rescale_threshold: 8.0, ln_multiplier: 5.5 }, &mut ez,
+            notes.as_ptr(),
+            notes.len(),
+            4,
+            8.0,
+            cross.as_ptr(),
+            EzSrConfig {
+                rescale_threshold: 8.0,
+                ln_multiplier: 5.5,
+            },
+            &mut ez,
         );
         ez_calculate_sr(
-            notes.as_ptr(), notes.len(), 4, 8.0, cross.as_ptr(),
-            EzSrConfig { rescale_threshold: 9.0, ln_multiplier: 6.0 }, &mut legacy,
+            notes.as_ptr(),
+            notes.len(),
+            4,
+            8.0,
+            cross.as_ptr(),
+            EzSrConfig {
+                rescale_threshold: 9.0,
+                ln_multiplier: 6.0,
+            },
+            &mut legacy,
         );
     }
 
@@ -277,11 +385,23 @@ fn each_coefficient_is_independent_and_monotonic() {
     let cross = CrossMatrixProvider::get_matrix(4).unwrap();
 
     let rate_with = |threshold: f64, ln: f64| -> f64 {
-        let mut out = EzSrResult { sr: 0.0, components: [0.0; COMPONENT_COUNT], component_count: 0 };
+        let mut out = EzSrResult {
+            sr: 0.0,
+            components: [0.0; COMPONENT_COUNT],
+            component_count: 0,
+        };
         let code = unsafe {
             ez_calculate_sr(
-                notes.as_ptr(), notes.len(), 4, 8.0, cross.as_ptr(),
-                EzSrConfig { rescale_threshold: threshold, ln_multiplier: ln }, &mut out,
+                notes.as_ptr(),
+                notes.len(),
+                4,
+                8.0,
+                cross.as_ptr(),
+                EzSrConfig {
+                    rescale_threshold: threshold,
+                    ln_multiplier: ln,
+                },
+                &mut out,
             )
         };
         assert_eq!(code, EZ_SR_OK);
@@ -323,16 +443,35 @@ fn mod_range_is_honoured() {
 
     for threshold in [5.0, 6.0, 7.0, 8.0, 9.0, 10.0] {
         for ln in [2.0, 4.5, 5.5, 6.0, 8.0] {
-            let mut out = EzSrResult { sr: 0.0, components: [0.0; COMPONENT_COUNT], component_count: 0 };
+            let mut out = EzSrResult {
+                sr: 0.0,
+                components: [0.0; COMPONENT_COUNT],
+                component_count: 0,
+            };
             let code = unsafe {
                 ez_calculate_sr(
-                    notes.as_ptr(), notes.len(), 7, 8.0, cross.as_ptr(),
-                    EzSrConfig { rescale_threshold: threshold, ln_multiplier: ln }, &mut out,
+                    notes.as_ptr(),
+                    notes.len(),
+                    7,
+                    8.0,
+                    cross.as_ptr(),
+                    EzSrConfig {
+                        rescale_threshold: threshold,
+                        ln_multiplier: ln,
+                    },
+                    &mut out,
                 )
             };
 
-            assert_eq!(code, EZ_SR_OK, "threshold={threshold} ln={ln} returned {code}");
-            assert!(out.sr.is_finite() && out.sr > 0.0, "threshold={threshold} ln={ln} produced {}", out.sr);
+            assert_eq!(
+                code, EZ_SR_OK,
+                "threshold={threshold} ln={ln} returned {code}"
+            );
+            assert!(
+                out.sr.is_finite() && out.sr > 0.0,
+                "threshold={threshold} ln={ln} produced {}",
+                out.sr
+            );
         }
     }
 }
@@ -344,17 +483,38 @@ fn invalid_coefficients_fall_back() {
     let cross = CrossMatrixProvider::get_matrix(4).unwrap();
 
     let rate_with = |config: EzSrConfig| -> f64 {
-        let mut out = EzSrResult { sr: 0.0, components: [0.0; COMPONENT_COUNT], component_count: 0 };
+        let mut out = EzSrResult {
+            sr: 0.0,
+            components: [0.0; COMPONENT_COUNT],
+            component_count: 0,
+        };
         let code = unsafe {
-            ez_calculate_sr(notes.as_ptr(), notes.len(), 4, 8.0, cross.as_ptr(), config, &mut out)
+            ez_calculate_sr(
+                notes.as_ptr(),
+                notes.len(),
+                4,
+                8.0,
+                cross.as_ptr(),
+                config,
+                &mut out,
+            )
         };
         assert_eq!(code, EZ_SR_OK);
         out.sr
     };
 
-    let baseline = rate_with(EzSrConfig { rescale_threshold: 8.0, ln_multiplier: 5.5 });
-    let nan_ln = rate_with(EzSrConfig { rescale_threshold: 8.0, ln_multiplier: f64::NAN });
-    let zero_threshold = rate_with(EzSrConfig { rescale_threshold: 0.0, ln_multiplier: 5.5 });
+    let baseline = rate_with(EzSrConfig {
+        rescale_threshold: 8.0,
+        ln_multiplier: 5.5,
+    });
+    let nan_ln = rate_with(EzSrConfig {
+        rescale_threshold: 8.0,
+        ln_multiplier: f64::NAN,
+    });
+    let zero_threshold = rate_with(EzSrConfig {
+        rescale_threshold: 0.0,
+        ln_multiplier: 5.5,
+    });
 
     assert_eq!(baseline.to_bits(), nan_ln.to_bits());
     assert_eq!(baseline.to_bits(), zero_threshold.to_bits());
@@ -368,13 +528,17 @@ fn repeated_calls_are_stable() {
     let second = call(&notes, 7, 8.0);
 
     assert_eq!(first.0, EZ_SR_OK);
-    assert_eq!(first.1.sr.to_bits(), second.1.sr.to_bits(), "the core must be deterministic");
+    assert_eq!(
+        first.1.sr.to_bits(),
+        second.1.sr.to_bits(),
+        "the core must be deterministic"
+    );
 
     for i in 0..COMPONENT_COUNT {
         assert_eq!(
             first.1.components[i].to_bits(),
             second.1.components[i].to_bits(),
-            "component {i} drifted between identical calls"
+            "skill {i} drifted between identical calls"
         );
     }
 }
@@ -427,4 +591,3 @@ fn parsed_file_entry_still_works() {
     let sr = SRCalculator::calculate_sr_from_parsed_data(&data).expect("legacy entry");
     assert!(sr >= 0.0);
 }
-

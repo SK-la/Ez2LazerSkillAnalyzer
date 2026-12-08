@@ -7,9 +7,21 @@ enum SmoothMode {
     Average,
 }
 
-/// Number of component values the breakdown produces, in this order:
-/// Bracket, Jack, Burst, Long-note usage, Long-note release, Anchor.
-pub const COMPONENT_COUNT: usize = 6;
+const SKILL_PERFORMANCE_EXPONENT: f64 = 1.5;
+const SKILL_PERFORMANCE_SCALE: f64 = 1.203;
+const LONG_NOTE_PERFORMANCE_SCALE: f64 = 0.25;
+const JACK_SKILL_FACTOR: f64 = 0.146_578_551_296_125;
+const BURST_SKILL_FACTOR: f64 = 0.153_657_790_753_971;
+const SKILL_HISTOGRAM_INITIAL_BUCKET_WIDTH: f64 = 0.001;
+const SKILL_HISTOGRAM_INITIAL_BUCKETS: usize = 8_192;
+const SKILL_HISTOGRAM_MAX_BUCKETS: usize = 65_536;
+const SKILL_HISTOGRAM_MIN_CORNERS: usize = 4_096;
+
+/// Number of independent ratings, in Bracket, Jack, Burst, LN Hold, LN Release, Anchor order.
+pub const SKILL_COUNT: usize = 6;
+
+/// Legacy count name retained for the fixed-layout SR ABI.
+pub const COMPONENT_COUNT: usize = SKILL_COUNT;
 
 /// Tunables the host owns. Ez passes its own values so the rating matches the C# reference; the legacy
 /// file-path entry keeps the defaults this port started with.
@@ -36,7 +48,15 @@ impl SrConfig {
 #[derive(Clone, Copy)]
 pub struct SrOutput {
     pub sr: f64,
+    /// Legacy field name for the independent ratings returned by [`Self::skills`].
     pub components: [f64; COMPONENT_COUNT],
+}
+
+impl SrOutput {
+    /// Independent skill ratings in canonical SSR axis order.
+    pub fn skills(&self) -> &[f64; SKILL_COUNT] {
+        &self.components
+    }
 }
 
 pub struct SRCalculator;
@@ -61,17 +81,26 @@ impl SRCalculator {
         let note_seq = build_note_seq(data);
         let cross = CrossMatrixProvider::get_matrix(data.column_count)
             .ok_or_else(|| format!("No cross matrix for {}k", data.column_count))?;
-        Ok(
-            Self::calculate_with_components(&note_seq, data.column_count, data.od, cross, config)?
-                .sr,
-        )
+        Ok(Self::calculate_with_skills(&note_seq, data.column_count, data.od, cross, config)?.sr)
     }
 
-    /// Star rating plus the six-component breakdown.
+    /// Legacy entry point retained for Rust callers; the returned values are independent skills.
+    #[deprecated(note = "Use calculate_with_skills")]
+    pub fn calculate_with_components(
+        notes: &[SrNote],
+        k: i32,
+        od: f64,
+        cross: &[f64],
+        config: SrConfig,
+    ) -> Result<SrOutput, String> {
+        Self::calculate_with_skills(notes, k, od, cross, config)
+    }
+
+    /// Calculates independent skills, combines them into performance, then derives star rating.
     ///
     /// The caller owns the integer rounding (including any clock-rate division) and the cross matrix, so the
     /// numbers arriving here are the ones being rated and odd key modes are not gated out by this module.
-    pub fn calculate_with_components(
+    pub fn calculate_with_skills(
         notes: &[SrNote],
         k: i32,
         od: f64,
@@ -157,9 +186,7 @@ impl SRCalculator {
             cross,
         );
 
-        // Compute Pbar. One pass produces all three variants the result needs: the plain anchored curve (the
-        // rating), the curve without hold contribution, and the curve with holds but a neutral anchor (both
-        // feed the component breakdown).
+        // One pass produces burst, LN-hold, and anchored curves for the independent skill terms.
         let ln_rep = if !ln_seq.is_empty() {
             Some(Self::build_ln_representation(&ln_seq, t))
         } else {
@@ -997,133 +1024,358 @@ impl SRCalculator {
         ln_usage_bar: &[f64],
         config: SrConfig,
     ) -> SrOutput {
-        // Compute gaps for all_corners
-        let mut gaps = vec![0.0; all_corners.len()];
-        if all_corners.len() > 1 {
-            gaps[0] = (all_corners[1] - all_corners[0]) / 2.0;
-            gaps[all_corners.len() - 1] =
-                (all_corners[all_corners.len() - 1] - all_corners[all_corners.len() - 2]) / 2.0;
-            for i in 1..all_corners.len() - 1 {
-                gaps[i] = (all_corners[i + 1] - all_corners[i - 1]) / 2.0;
+        let n = all_corners.len();
+        let use_histogram = n >= SKILL_HISTOGRAM_MIN_CORNERS;
+        let mut effective_weights = if use_histogram {
+            Vec::new()
+        } else {
+            Vec::with_capacity(n)
+        };
+        let mut skill_curves = if use_histogram {
+            Vec::new()
+        } else {
+            Vec::with_capacity(n)
+        };
+        let mut histogram =
+            use_histogram.then(|| vec![0.0; SKILL_HISTOGRAM_INITIAL_BUCKETS * SKILL_COUNT]);
+        let mut histogram_bucket_count = SKILL_HISTOGRAM_INITIAL_BUCKETS;
+        let mut histogram_bucket_width = SKILL_HISTOGRAM_INITIAL_BUCKET_WIDTH;
+        let mut fifth_moment_numerators = [0.0; SKILL_COUNT];
+        let mut total_weight = 0.0;
+        let has_long_notes = !ln_seq.is_empty();
+
+        for i in 0..n {
+            let gap = if n <= 1 {
+                0.0
+            } else if i == 0 {
+                (all_corners[1] - all_corners[0]) / 2.0
+            } else if i + 1 == n {
+                (all_corners[n - 1] - all_corners[n - 2]) / 2.0
+            } else {
+                (all_corners[i + 1] - all_corners[i - 1]) / 2.0
+            };
+            let weight = Self::positive_weight(c_arr[i] * gap);
+            if !use_histogram {
+                effective_weights.push(weight);
+            }
+            total_weight += weight;
+
+            let coordination = Self::coordination_power(abar[i], ks_arr[i]);
+            let burst_coordination = pow_two_thirds(abar[i]);
+            let limited_jack = jbar[i].min(8.0 + 0.85 * jbar[i]);
+            // Fold the 3/2 difficulty term and 2/3 skill transform into one scale factor.
+            let jack_skill = JACK_SKILL_FACTOR * coordination * limited_jack;
+            let burst_skill =
+                BURST_SKILL_FACTOR * burst_coordination * Self::finite_nonnegative(burst_bar[i]);
+            let (hold_skill, release_skill, anchor_skill) = if has_long_notes {
+                let burst_term =
+                    Self::burst_term_with_coord(burst_bar[i], 0.0, burst_coordination, c_arr[i]);
+                let hold_term =
+                    Self::burst_term_with_coord(ln_usage_bar[i], 0.0, burst_coordination, c_arr[i]);
+                let anchored_term =
+                    Self::burst_term_with_coord(pbar[i], 0.0, burst_coordination, c_arr[i]);
+                let actual_term =
+                    Self::burst_term_with_coord(pbar[i], rbar[i], burst_coordination, c_arr[i]);
+
+                (
+                    Self::direct_term_skill((hold_term - burst_term).max(0.0)),
+                    Self::direct_term_skill((actual_term - anchored_term).max(0.0)),
+                    Self::direct_term_skill((anchored_term - hold_term).max(0.0)),
+                )
+            } else {
+                (0.0, 0.0, 0.0)
+            };
+
+            let mut corner_skills = [
+                Self::direct_term_skill(xbar[i]) * coordination,
+                jack_skill,
+                burst_skill,
+                hold_skill,
+                release_skill,
+                anchor_skill,
+            ];
+
+            for (axis, skill) in corner_skills.iter_mut().enumerate() {
+                *skill = Self::finite_nonnegative(*skill);
+                if weight > 0.0 {
+                    let squared = *skill * *skill;
+                    fifth_moment_numerators[axis] += squared * squared * *skill * weight;
+                    if let Some(histogram) = histogram.as_mut() {
+                        Self::add_skill_histogram_sample(
+                            histogram,
+                            &mut histogram_bucket_count,
+                            &mut histogram_bucket_width,
+                            axis,
+                            *skill,
+                            weight,
+                        );
+                    }
+                }
+            }
+
+            if !use_histogram {
+                skill_curves.push(corner_skills);
             }
         }
 
-        // Compute effective weights
-        let mut effective_weights = vec![0.0; all_corners.len()];
-        for i in 0..all_corners.len() {
-            effective_weights[i] = c_arr[i] * gaps[i];
+        let total_weight = total_weight.max(1e-9);
+        let skills = if let Some(histogram) = histogram.as_ref() {
+            Self::finalise_histogram_skills(
+                histogram,
+                histogram_bucket_count,
+                histogram_bucket_width,
+                &fifth_moment_numerators,
+                total_weight,
+            )
+        } else {
+            Self::finalise_skills_exact(
+                &skill_curves,
+                &effective_weights,
+                &fifth_moment_numerators,
+                total_weight,
+            )
+        };
+        let performance = Self::aggregate_skill_performance(&skills);
+        let sr =
+            Self::finalise_star_rating(performance, note_seq, ln_seq, config.rescale_threshold);
+
+        SrOutput {
+            sr,
+            components: skills,
+        }
+    }
+
+    fn direct_term_skill(term: f64) -> f64 {
+        0.27 * pow_two_thirds(Self::finite_nonnegative(term))
+    }
+
+    fn aggregate_skill_performance(skills: &[f64; SKILL_COUNT]) -> f64 {
+        let core = [skills[1], skills[2], skills[5]]
+            .iter()
+            .map(|&skill| safe_pow(Self::finite_nonnegative(skill), SKILL_PERFORMANCE_EXPONENT))
+            .sum::<f64>()
+            .powf(1.0 / SKILL_PERFORMANCE_EXPONENT);
+        let long_note = skills[3..5]
+            .iter()
+            .map(|&skill| safe_pow(Self::finite_nonnegative(skill), SKILL_PERFORMANCE_EXPONENT))
+            .sum::<f64>()
+            .powf(1.0 / SKILL_PERFORMANCE_EXPONENT);
+
+        SKILL_PERFORMANCE_SCALE
+            * (Self::finite_nonnegative(skills[0]) + core + LONG_NOTE_PERFORMANCE_SCALE * long_note)
+    }
+
+    fn finalise_star_rating(
+        performance: f64,
+        note_seq: &[(i32, i32, i32)],
+        ln_seq: &[(i32, i32, i32)],
+        rescale_threshold: f64,
+    ) -> f64 {
+        if !performance.is_finite() || performance <= 0.0 {
+            return 0.0;
         }
 
-        let n = all_corners.len();
+        let note_count = Self::note_count_boost(note_seq, ln_seq);
+        let mut sr = performance * note_count / (note_count + 60.0);
+        sr = Self::rescale_high(sr, rescale_threshold);
+        sr * 0.975
+    }
 
-        // Per-corner difficulty and the component contributions it decomposes into. This is one loop over the same
-        // values the C# breakdown computes, so the components cannot drift from the rating they belong to.
-        let mut d_all = vec![0.0; n];
-        let mut bracket_alloc = vec![0.0; n];
-        let mut jack_alloc = vec![0.0; n];
-        let mut burst_alloc = vec![0.0; n];
-        let mut ln_usage_alloc = vec![0.0; n];
-        let mut ln_release_alloc = vec![0.0; n];
-        let mut anchor_alloc = vec![0.0; n];
+    fn add_skill_histogram_sample(
+        histogram: &mut Vec<f64>,
+        bucket_count: &mut usize,
+        bucket_width: &mut f64,
+        axis: usize,
+        skill: f64,
+        weight: f64,
+    ) {
+        // Grow first, then coarsen only at the cap while preserving accumulated weights.
+        while skill >= *bucket_count as f64 * *bucket_width {
+            if *bucket_count < SKILL_HISTOGRAM_MAX_BUCKETS {
+                let old_bucket_count = *bucket_count;
+                let new_bucket_count = (old_bucket_count * 2).min(SKILL_HISTOGRAM_MAX_BUCKETS);
+                let mut expanded = vec![0.0; new_bucket_count * SKILL_COUNT];
+                for skill_axis in 0..SKILL_COUNT {
+                    let old_start = skill_axis * old_bucket_count;
+                    let new_start = skill_axis * new_bucket_count;
+                    expanded[new_start..new_start + old_bucket_count]
+                        .copy_from_slice(&histogram[old_start..old_start + old_bucket_count]);
+                }
+                *histogram = expanded;
+                *bucket_count = new_bucket_count;
+            } else {
+                let bucket_count = *bucket_count;
+                for skill_axis in 0..SKILL_COUNT {
+                    let start = skill_axis * bucket_count;
+                    for bucket in 0..bucket_count / 2 {
+                        histogram[start + bucket] =
+                            histogram[start + bucket * 2] + histogram[start + bucket * 2 + 1];
+                    }
+                    histogram[start + bucket_count / 2..start + bucket_count].fill(0.0);
+                }
+                *bucket_width *= 2.0;
+            }
+        }
 
-        for i in 0..n {
-            let abar_i = abar[i];
-            let ks_i = ks_arr[i];
-            let c_i = c_arr[i];
-            let xbar_i = xbar[i];
-            let coord = Self::coordination_power(abar_i, ks_i);
-            let burst_coord = pow_two_thirds(abar_i);
+        let bucket = (skill / *bucket_width) as usize;
+        histogram[axis * *bucket_count + bucket] += weight;
+    }
 
-            let actual_term1 = Self::jack_term_with_coord(jbar[i], coord);
-            let burst_only_term2 =
-                Self::burst_term_with_coord(burst_bar[i], 0.0, burst_coord, c_i);
-            let ln_usage_term2 =
-                Self::burst_term_with_coord(ln_usage_bar[i], 0.0, burst_coord, c_i);
-            let anchored_burst_term2 =
-                Self::burst_term_with_coord(pbar[i], 0.0, burst_coord, c_i);
-            let actual_term2 =
-                Self::burst_term_with_coord(pbar[i], rbar[i], burst_coord, c_i);
+    fn finalise_histogram_skills(
+        histogram: &[f64],
+        bucket_count: usize,
+        bucket_width: f64,
+        fifth_moment_numerators: &[f64; SKILL_COUNT],
+        total_weight: f64,
+    ) -> [f64; SKILL_COUNT] {
+        const TARGETS: [f64; 8] = [0.815, 0.825, 0.835, 0.845, 0.915, 0.925, 0.935, 0.945];
 
-            let without_burst_branch =
-                Self::local_difficulty_with_coord(xbar_i, coord, actual_term1, 0.0);
-            let with_burst_only = Self::local_difficulty_with_coord(
-                xbar_i,
-                coord,
-                actual_term1,
-                burst_only_term2,
-            );
-            let with_ln_usage = Self::local_difficulty_with_coord(
-                xbar_i,
-                coord,
-                actual_term1,
-                ln_usage_term2,
-            );
-            let with_anchor = Self::local_difficulty_with_coord(
-                xbar_i,
-                coord,
-                actual_term1,
-                anchored_burst_term2,
-            );
-            let actual_difficulty = Self::local_difficulty_with_coord(
-                xbar_i,
-                coord,
-                actual_term1,
-                actual_term2,
-            );
-
-            d_all[i] = actual_difficulty;
-
-            let bracket_contribution = (actual_difficulty
-                - Self::local_difficulty_with_coord(0.0, coord, actual_term1, actual_term2))
-            .max(0.0);
-            let jack_contribution = (actual_difficulty
-                - Self::local_difficulty_with_coord(xbar_i, coord, 0.0, actual_term2))
-            .max(0.0);
-            let burst_contribution = (with_burst_only - without_burst_branch).max(0.0);
-            let ln_usage_contribution = (with_ln_usage - with_burst_only).max(0.0);
-            let anchor_contribution = (with_anchor - with_ln_usage).max(0.0);
-            let ln_release_contribution = (actual_difficulty - with_anchor).max(0.0);
-
-            let total_marginal = bracket_contribution
-                + jack_contribution
-                + burst_contribution
-                + ln_usage_contribution
-                + ln_release_contribution
-                + anchor_contribution;
-
-            if actual_difficulty <= 0.0 || total_marginal <= 0.0 {
+        let mut ratings = [0.0; SKILL_COUNT];
+        for axis in 0..SKILL_COUNT {
+            if fifth_moment_numerators[axis] <= 0.0 {
                 continue;
             }
 
-            let scale = actual_difficulty / total_marginal;
-            bracket_alloc[i] = bracket_contribution * scale;
-            jack_alloc[i] = jack_contribution * scale;
-            burst_alloc[i] = burst_contribution * scale;
-            ln_usage_alloc[i] = ln_usage_contribution * scale;
-            ln_release_alloc[i] = ln_release_contribution * scale;
-            anchor_alloc[i] = anchor_contribution * scale;
+            let start = axis * bucket_count;
+            let percentiles = Self::weighted_histogram_percentiles(
+                &histogram[start..start + bucket_count],
+                total_weight,
+                &TARGETS,
+                bucket_width,
+            );
+            ratings[axis] = Self::compose_skill_rating(
+                fifth_moment_numerators[axis],
+                total_weight,
+                &percentiles,
+            );
+        }
+        ratings
+    }
+
+    fn finalise_skills_exact(
+        skill_curves: &[[f64; SKILL_COUNT]],
+        weights: &[f64],
+        fifth_moment_numerators: &[f64; SKILL_COUNT],
+        total_weight: f64,
+    ) -> [f64; SKILL_COUNT] {
+        const TARGETS: [f64; 8] = [0.815, 0.825, 0.835, 0.845, 0.915, 0.925, 0.935, 0.945];
+
+        let mut ratings = [0.0; SKILL_COUNT];
+        let mut order = Vec::with_capacity(skill_curves.len());
+        for axis in 0..SKILL_COUNT {
+            if fifth_moment_numerators[axis] <= 0.0 {
+                continue;
+            }
+
+            order.clear();
+            order.extend(skill_curves.iter().zip(weights).enumerate().map(
+                |(index, (corner, &weight))| (corner[axis], Self::positive_weight(weight), index),
+            ));
+            order.sort_unstable_by(|left, right| {
+                left.0
+                    .total_cmp(&right.0)
+                    .then_with(|| left.2.cmp(&right.2))
+            });
+
+            let percentiles = Self::weighted_exact_percentiles(&order, total_weight, &TARGETS);
+            ratings[axis] = Self::compose_skill_rating(
+                fifth_moment_numerators[axis],
+                total_weight,
+                &percentiles,
+            );
         }
 
-        let note_boost = Self::note_count_boost(note_seq, ln_seq);
-        let allocs = [
-            &bracket_alloc[..],
-            &jack_alloc[..],
-            &burst_alloc[..],
-            &ln_usage_alloc[..],
-            &ln_release_alloc[..],
-            &anchor_alloc[..],
-        ];
-        let (sr, mut components) = Self::finalise_sr_with_components(
-            &d_all,
-            &allocs,
-            &effective_weights,
-            note_boost,
-            config.rescale_threshold,
-        );
+        ratings
+    }
 
-        Self::normalise_components(sr, &mut components);
+    fn weighted_histogram_percentiles(
+        histogram: &[f64],
+        total_weight: f64,
+        targets: &[f64; 8],
+        bucket_width: f64,
+    ) -> [f64; 8] {
+        let mut values = [0.0; 8];
+        let mut next_target = 0;
+        let mut cumulative_weight = 0.0;
 
-        SrOutput { sr, components }
+        for (bucket, &weight) in histogram.iter().enumerate() {
+            cumulative_weight += weight;
+            while next_target < targets.len()
+                && cumulative_weight >= targets[next_target] * total_weight
+            {
+                values[next_target] = (bucket as f64 + 0.5) * bucket_width;
+                next_target += 1;
+            }
+        }
+
+        let last_bucket = histogram
+            .iter()
+            .rposition(|&weight| weight > 0.0)
+            .unwrap_or(0);
+        let last_value = (last_bucket as f64 + 0.5) * bucket_width;
+        for value in &mut values[next_target..] {
+            *value = last_value;
+        }
+
+        values
+    }
+
+    fn weighted_exact_percentiles(
+        order: &[(f64, f64, usize)],
+        total_weight: f64,
+        targets: &[f64; 8],
+    ) -> [f64; 8] {
+        let mut values = [0.0; 8];
+        let mut next_target = 0;
+        let mut cumulative_weight = 0.0;
+
+        for &(skill, weight, _) in order {
+            cumulative_weight += weight;
+            while next_target < targets.len()
+                && cumulative_weight >= targets[next_target] * total_weight
+            {
+                values[next_target] = skill;
+                next_target += 1;
+            }
+            if next_target == targets.len() {
+                break;
+            }
+        }
+
+        let last_skill = order.last().map_or(0.0, |item| item.0);
+        for value in &mut values[next_target..] {
+            *value = last_skill;
+        }
+
+        values
+    }
+
+    fn compose_skill_rating(
+        weighted_fifth_numerator: f64,
+        total_weight: f64,
+        percentiles: &[f64; 8],
+    ) -> f64 {
+        let percentile83 = percentiles[..4].iter().sum::<f64>() / 4.0;
+        let percentile93 = percentiles[4..].iter().sum::<f64>() / 4.0;
+        let weighted_mean = (weighted_fifth_numerator / total_weight).max(0.0).powf(0.2);
+
+        0.25 * 0.88 * percentile93 + 0.2 * 0.94 * percentile83 + 0.55 * weighted_mean
+    }
+
+    fn positive_weight(weight: f64) -> f64 {
+        if weight.is_finite() && weight > 0.0 {
+            weight
+        } else {
+            0.0
+        }
+    }
+
+    fn finite_nonnegative(value: f64) -> f64 {
+        if value.is_finite() && value > 0.0 {
+            value
+        } else {
+            0.0
+        }
     }
 
     /// Coordination power shared by every term: unsupported columns zero the whole term rather than dividing.
@@ -1133,11 +1385,6 @@ impl SRCalculator {
         } else {
             abar.powf(3.0 / active_columns.max(1e-6))
         }
-    }
-
-    fn jack_term_with_coord(jack_value: f64, coordination: f64) -> f64 {
-        let limited = jack_value.min(8.0 + 0.85 * jack_value);
-        0.4 * safe_pow(coordination * limited, 1.5)
     }
 
     fn burst_term_with_coord(
@@ -1150,26 +1397,6 @@ impl SRCalculator {
         0.6 * safe_pow(coordination * component, 1.5)
     }
 
-    fn local_difficulty_with_coord(
-        bracket: f64,
-        coordination: f64,
-        jack_term: f64,
-        burst_term: f64,
-    ) -> f64 {
-        let sum_terms = jack_term + burst_term;
-        let s = pow_two_thirds(sum_terms);
-        let denominator = bracket + s + 1.0;
-        let t_value = if denominator <= 0.0 {
-            0.0
-        } else {
-            coordination * bracket / denominator
-        };
-        let sqrt_component = s.max(0.0).sqrt();
-        let primary = 2.7 * sqrt_component * safe_pow(t_value, 1.5);
-
-        primary + s * 0.27
-    }
-
     fn note_count_boost(note_seq: &[(i32, i32, i32)], ln_seq: &[(i32, i32, i32)]) -> f64 {
         let mut total_notes = note_seq.len() as f64;
         for &(_, h, t) in ln_seq {
@@ -1179,130 +1406,6 @@ impl SRCalculator {
             }
         }
         total_notes
-    }
-
-    fn normalise_components(total_sr: f64, components: &mut [f64; COMPONENT_COUNT]) {
-        if total_sr <= 0.0 {
-            *components = [0.0; COMPONENT_COUNT];
-            return;
-        }
-
-        let mut max_component = 0.0_f64;
-
-        for &value in components.iter() {
-            max_component = max_component.max(value);
-        }
-
-        if max_component <= 0.0 {
-            return;
-        }
-
-        let scale = total_sr / max_component;
-
-        for value in components.iter_mut() {
-            *value = round2((*value * scale).clamp(0.0, total_sr));
-        }
-    }
-
-    /// One shared sort/traversal produces total SR and the six component stars.
-    ///
-    /// Components used to each re-sort the corner set (six extra finalise passes). Product requirement
-    /// is a single batch: one ascending sort on total difficulty for SR percentiles, while every
-    /// component's order-independent Σc⁵·w moment is accumulated in that same walk. Component stars are
-    /// then the total SR scaled by each component's power-mean share `(Σc⁵w)^(1/5) / (Σd⁵w)^(1/5)`, which
-    /// keeps the radar in one pass without six additional sorts.
-    fn finalise_sr_with_components(
-        difficulties: &[f64],
-        allocs: &[&[f64]; COMPONENT_COUNT],
-        weights: &[f64],
-        note_boost: f64,
-        rescale_threshold: f64,
-    ) -> (f64, [f64; COMPONENT_COUNT]) {
-        let n = difficulties.len().min(weights.len());
-        if n == 0 {
-            return (0.0, [0.0; COMPONENT_COUNT]);
-        }
-        for series in allocs {
-            if series.len() < n {
-                return (0.0, [0.0; COMPONENT_COUNT]);
-            }
-        }
-
-        // (index, total_d, weight, clamped components)
-        let mut rows: Vec<(usize, f64, f64, [f64; COMPONENT_COUNT])> = Vec::with_capacity(n);
-        for i in 0..n {
-            let d = difficulties[i];
-            let mut comps = [0.0; COMPONENT_COUNT];
-            for (c, series) in allocs.iter().enumerate() {
-                comps[c] = series[i].max(0.0).min(d.max(0.0));
-            }
-            rows.push((i, d, weights[i].max(0.0), comps));
-        }
-        rows.sort_unstable_by(|a, b| a.1.total_cmp(&b.1).then_with(|| a.0.cmp(&b.0)));
-
-        let mut cumulative = 0.0_f64;
-        let mut d_mean_num = 0.0_f64;
-        let mut comp_mean_num = [0.0_f64; COMPONENT_COUNT];
-        let mut norm = vec![0.0; n];
-        for i in 0..n {
-            let d = rows[i].1;
-            let w = rows[i].2;
-            cumulative += w;
-            let d2 = d * d;
-            d_mean_num += d2 * d2 * d * w;
-            for c in 0..COMPONENT_COUNT {
-                let v = rows[i].3[c];
-                let v2 = v * v;
-                comp_mean_num[c] += v2 * v2 * v * w;
-            }
-            norm[i] = cumulative;
-        }
-
-        let total_weight = cumulative.max(1e-9);
-        for v in &mut norm {
-            *v /= total_weight;
-        }
-
-        let targets = [0.945, 0.935, 0.925, 0.915, 0.845, 0.835, 0.825, 0.815];
-
-        let mut percentile93 = 0.0;
-        for i in 0..4 {
-            let index = Self::bisect_left(&norm, targets[i]).min(n - 1);
-            percentile93 += rows[index].1;
-        }
-        percentile93 /= 4.0;
-
-        let mut percentile83 = 0.0;
-        for i in 4..8 {
-            let index = Self::bisect_left(&norm, targets[i]).min(n - 1);
-            percentile83 += rows[index].1;
-        }
-        percentile83 /= 4.0;
-
-        let weighted_mean = (d_mean_num / total_weight).max(0.0).powf(0.2);
-        let mut sr = 0.25 * 0.88 * percentile93 + 0.2 * 0.94 * percentile83 + 0.55 * weighted_mean;
-        sr *= note_boost / (note_boost + 60.0);
-        sr = Self::rescale_high(sr, rescale_threshold);
-        sr *= 0.975;
-
-        let mut components = [0.0; COMPONENT_COUNT];
-        if sr <= 0.0 {
-            return (sr, components);
-        }
-
-        // Power-mean share of total SR. Σc⁵w is accumulated in the same walk as the SR CDF — no
-        // per-component re-sort. After `normalise_components`, the dominant axis pins to `sr`.
-        let wm_floor = weighted_mean.max(1e-9);
-        for c in 0..COMPONENT_COUNT {
-            if comp_mean_num[c] <= 0.0 {
-                continue;
-            }
-            let wm_c = (comp_mean_num[c] / total_weight).max(0.0).powf(0.2);
-            let raw = sr * (wm_c / wm_floor);
-            components[c] = round2(raw.clamp(0.0, sr));
-        }
-
-        (sr, components)
     }
 
     fn bisect_left(arr: &[f64], target: f64) -> usize {
@@ -1338,7 +1441,7 @@ fn safe_pow(value: f64, exponent: f64) -> f64 {
     if value <= 0.0 {
         0.0
     } else if (exponent - 1.5).abs() <= f64::EPSILON {
-        // Hot path in jack/burst/local_difficulty: x^1.5 == x * sqrt(x).
+        // Fast path for the shared 1.5-power feature and performance terms.
         value * value.sqrt()
     } else {
         value.powf(exponent)
@@ -1373,7 +1476,127 @@ fn build_note_seq(data: &ParsedData) -> Vec<SrNote> {
 
 #[cfg(test)]
 mod tests {
-    use super::SRCalculator;
+    use super::{LONG_NOTE_PERFORMANCE_SCALE, SKILL_COUNT, SKILL_PERFORMANCE_SCALE, SRCalculator};
+
+    #[test]
+    fn performance_aggregates_core_and_long_note_domains_separately() {
+        let skills = [2.0, 3.0, 4.0, 5.0, 6.0, 7.0];
+        let core = (3.0_f64.powf(1.5) + 4.0_f64.powf(1.5) + 7.0_f64.powf(1.5)).powf(2.0 / 3.0);
+        let long_note = (5.0_f64.powf(1.5) + 6.0_f64.powf(1.5)).powf(2.0 / 3.0);
+        let expected =
+            SKILL_PERFORMANCE_SCALE * (2.0 + core + LONG_NOTE_PERFORMANCE_SCALE * long_note);
+
+        assert_eq!(skills.len(), SKILL_COUNT);
+        assert!((SRCalculator::aggregate_skill_performance(&skills) - expected).abs() < 1e-12);
+    }
+
+    #[test]
+    fn anchor_skill_is_not_discounted_as_a_long_note_axis() {
+        let skills = [0.0, 0.0, 0.0, 1.0, 0.0, 4.0];
+        let expected = SKILL_PERFORMANCE_SCALE * (4.0 + LONG_NOTE_PERFORMANCE_SCALE);
+
+        assert!((SRCalculator::aggregate_skill_performance(&skills) - expected).abs() < 1e-12);
+    }
+
+    #[test]
+    fn histogram_skill_ratings_stay_within_quantile_error_bound() {
+        const TARGETS: [f64; 8] = [0.815, 0.825, 0.835, 0.845, 0.915, 0.925, 0.935, 0.945];
+
+        let mut curves = Vec::with_capacity(4_096);
+        let mut weights = Vec::with_capacity(4_096);
+        let mut fifth_moments = [0.0; SKILL_COUNT];
+        let mut total_weight = 0.0;
+        let mut histogram = vec![0.0; super::SKILL_HISTOGRAM_INITIAL_BUCKETS * SKILL_COUNT];
+        let mut bucket_count = super::SKILL_HISTOGRAM_INITIAL_BUCKETS;
+        let mut bucket_width = super::SKILL_HISTOGRAM_INITIAL_BUCKET_WIDTH;
+
+        for i in 0..4_096 {
+            let base = ((i * 37) % 2_500) as f64 * 0.001;
+            let mut corner = [0.0; SKILL_COUNT];
+            for (axis, skill) in corner.iter_mut().enumerate() {
+                *skill = (base + axis as f64 * 0.173) % 2.5;
+            }
+            let weight = 1.0 + (i % 7) as f64 * 0.1;
+            for (axis, &skill) in corner.iter().enumerate() {
+                let squared = skill * skill;
+                fifth_moments[axis] += squared * squared * skill * weight;
+                SRCalculator::add_skill_histogram_sample(
+                    &mut histogram,
+                    &mut bucket_count,
+                    &mut bucket_width,
+                    axis,
+                    skill,
+                    weight,
+                );
+            }
+            total_weight += weight;
+            curves.push(corner);
+            weights.push(weight);
+        }
+
+        let histogram_ratings = SRCalculator::finalise_histogram_skills(
+            &histogram,
+            bucket_count,
+            bucket_width,
+            &fifth_moments,
+            total_weight,
+        );
+
+        for axis in 0..SKILL_COUNT {
+            let mut order = curves
+                .iter()
+                .zip(&weights)
+                .enumerate()
+                .map(|(index, (corner, &weight))| (corner[axis], weight, index))
+                .collect::<Vec<_>>();
+            order.sort_unstable_by(|left, right| {
+                left.0
+                    .total_cmp(&right.0)
+                    .then_with(|| left.2.cmp(&right.2))
+            });
+            let exact_percentiles =
+                SRCalculator::weighted_exact_percentiles(&order, total_weight, &TARGETS);
+            let exact_rating = SRCalculator::compose_skill_rating(
+                fifth_moments[axis],
+                total_weight,
+                &exact_percentiles,
+            );
+
+            assert!(
+                (histogram_ratings[axis] - exact_rating).abs() < 0.001,
+                "axis {axis}: histogram={} exact={exact_rating}",
+                histogram_ratings[axis]
+            );
+        }
+    }
+
+    #[test]
+    fn skill_histogram_grows_without_dropping_existing_weight() {
+        let mut histogram = vec![0.0; super::SKILL_HISTOGRAM_INITIAL_BUCKETS * SKILL_COUNT];
+        let mut bucket_count = super::SKILL_HISTOGRAM_INITIAL_BUCKETS;
+        let mut bucket_width = super::SKILL_HISTOGRAM_INITIAL_BUCKET_WIDTH;
+
+        SRCalculator::add_skill_histogram_sample(
+            &mut histogram,
+            &mut bucket_count,
+            &mut bucket_width,
+            0,
+            1.25,
+            2.0,
+        );
+        SRCalculator::add_skill_histogram_sample(
+            &mut histogram,
+            &mut bucket_count,
+            &mut bucket_width,
+            1,
+            9.5,
+            3.0,
+        );
+
+        assert_eq!(bucket_count, super::SKILL_HISTOGRAM_INITIAL_BUCKETS * 2);
+        assert_eq!(bucket_width, super::SKILL_HISTOGRAM_INITIAL_BUCKET_WIDTH);
+        assert_eq!(histogram.iter().sum::<f64>(), 5.0);
+    }
 
     #[test]
     fn rbar_uses_the_direct_same_column_successor_for_duplicate_heads() {

@@ -92,8 +92,12 @@ public readonly struct SrConfig
     public readonly double LongNoteMultiplier;
 }
 
-/// <summary>Star rating and its components in Rust ABI order.</summary>
-public readonly record struct SrResult(double StarRating, double[] Components);
+/// <summary>Star rating and independent skill ratings in Rust ABI order.</summary>
+public readonly record struct SrResult(double StarRating, double[] Components)
+{
+    /// <summary>Independent SSR skill ratings. <see cref="Components"/> remains as a compatibility alias.</summary>
+    public double[] Skills => Components;
+}
 
 /// <summary>Difficulty attributes calculated for the chart's current ruleset.</summary>
 public readonly record struct ChartDifficulty(double StarRating, int MaxCombo, int RulesetId);
@@ -604,12 +608,12 @@ public static unsafe class SkillAnalyzer
 
         ThrowIfFailed("SR", status);
         if (output.ComponentCount > 6)
-            throw new InvalidOperationException("The native analyzer returned more SR components than the ABI allows.");
-        var components = new double[output.ComponentCount];
+            throw new InvalidOperationException("The native analyzer returned more SR skills than the ABI allows.");
+        var skills = new double[output.ComponentCount];
         double* values = output.Components;
-        for (int i = 0; i < components.Length; i++)
-            components[i] = values[i];
-        return new SrResult(output.StarRating, components);
+        for (int i = 0; i < skills.Length; i++)
+            skills[i] = values[i];
+        return new SrResult(output.StarRating, skills);
     }
 
     private static CsiPatternValue[] CopyPatterns(NativeCsiPatternValue* values, uint count)
