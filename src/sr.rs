@@ -138,7 +138,7 @@ impl SRCalculator {
 
         // Get key usage
         let key_usage = Self::get_key_usage(k, t, &note_seq, &base_corners);
-        let active_columns = Self::derive_active_columns(&key_usage);
+        let active_masks = Self::derive_active_masks(&key_usage);
 
         let key_usage_400 = Self::get_key_usage_400(k, t, &note_seq, &base_corners);
         let anchor = Self::compute_anchor(k, &key_usage_400, &base_corners);
@@ -152,7 +152,7 @@ impl SRCalculator {
             k,
             x,
             &note_seq_by_column,
-            &active_columns,
+            &active_masks,
             &base_corners,
             cross,
         );
@@ -180,7 +180,7 @@ impl SRCalculator {
         let pbar = Self::interp_values(&all_corners, &base_corners, &pbar_base);
 
         // Compute Abar
-        let abar = Self::compute_abar(k, &delta_ks, &active_columns, &a_corners, &base_corners);
+        let abar = Self::compute_abar(k, &delta_ks, &active_masks, &a_corners, &base_corners);
 
         // Compute Rbar
         let rbar = Self::compute_rbar(x, &note_seq_by_column, &tail_seq, &base_corners);
@@ -216,57 +216,47 @@ impl SRCalculator {
     }
 
     fn get_corners(t: i32, note_seq: &[(i32, i32, i32)]) -> (Vec<f64>, Vec<f64>, Vec<f64>) {
-        let mut corners_base = std::collections::BTreeSet::new();
+        // Flat collect + sort/dedup beats BTreeSet here: event cardinality is large and we only need order once.
+        let mut seeds = Vec::with_capacity(note_seq.len() * 2 + 2);
+        seeds.push(0);
+        seeds.push(t);
         for &(_, h, tail) in note_seq {
-            corners_base.insert(h);
+            seeds.push(h);
             if tail >= 0 {
-                corners_base.insert(tail);
+                seeds.push(tail);
             }
         }
-        corners_base.insert(0);
-        corners_base.insert(t);
-        let corners_base_list: Vec<i32> = corners_base.iter().cloned().collect();
-        for &s in &corners_base_list {
-            corners_base.insert(s + 501);
-            corners_base.insert(s - 499);
-            corners_base.insert(s + 1);
-        }
-        let mut corners_base_vec: Vec<f64> = corners_base
-            .into_iter()
-            .filter(|&s| s >= 0 && s <= t)
-            .map(|s| s as f64)
-            .collect();
-        corners_base_vec.sort_by(|a, b| a.partial_cmp(b).unwrap());
+        seeds.sort_unstable();
+        seeds.dedup();
 
-        let mut corners_a = std::collections::BTreeSet::new();
-        for &(_, h, tail) in note_seq {
-            corners_a.insert(h);
-            if tail >= 0 {
-                corners_a.insert(tail);
-            }
+        let mut corners_base = Vec::with_capacity(seeds.len() * 4);
+        for &s in &seeds {
+            corners_base.push(s);
+            corners_base.push(s + 501);
+            corners_base.push(s - 499);
+            corners_base.push(s + 1);
         }
-        corners_a.insert(0);
-        corners_a.insert(t);
-        let corners_a_list: Vec<i32> = corners_a.iter().cloned().collect();
-        for &s in &corners_a_list {
-            corners_a.insert(s + 1000);
-            corners_a.insert(s - 1000);
-        }
-        let mut a_corners: Vec<f64> = corners_a
-            .into_iter()
-            .filter(|&s| s >= 0 && s <= t)
-            .map(|s| s as f64)
-            .collect();
-        a_corners.sort_by(|a, b| a.partial_cmp(b).unwrap());
+        corners_base.retain(|&s| s >= 0 && s <= t);
+        corners_base.sort_unstable();
+        corners_base.dedup();
+        let corners_base_vec: Vec<f64> = corners_base.iter().map(|&s| s as f64).collect();
 
-        let mut all_corners = vec![];
-        for &s in &corners_base_vec {
-            all_corners.push(s);
+        let mut corners_a = Vec::with_capacity(seeds.len() * 3);
+        for &s in &seeds {
+            corners_a.push(s);
+            corners_a.push(s + 1000);
+            corners_a.push(s - 1000);
         }
-        for &s in &a_corners {
-            all_corners.push(s);
-        }
-        all_corners.sort_by(|a, b| a.partial_cmp(b).unwrap());
+        corners_a.retain(|&s| s >= 0 && s <= t);
+        corners_a.sort_unstable();
+        corners_a.dedup();
+        let a_corners: Vec<f64> = corners_a.iter().map(|&s| s as f64).collect();
+
+        let mut all_corners =
+            Vec::with_capacity(corners_base_vec.len() + a_corners.len());
+        all_corners.extend_from_slice(&corners_base_vec);
+        all_corners.extend_from_slice(&a_corners);
+        all_corners.sort_unstable_by(|a, b| a.total_cmp(b));
         all_corners.dedup();
 
         (all_corners, corners_base_vec, a_corners)
@@ -312,17 +302,20 @@ impl SRCalculator {
 
         (points, cumsum, values)
     }
-    fn derive_active_columns(key_usage: &[Vec<bool>]) -> Vec<Vec<usize>> {
+    /// Bitmask per corner: bit `col` set when that key is active. Key count is capped at 18 by the calculator.
+    fn derive_active_masks(key_usage: &[Vec<bool>]) -> Vec<u32> {
         let length = key_usage[0].len();
-        let mut active = vec![vec![]; length];
-        for i in 0..length {
-            for col in 0..key_usage.len() {
-                if key_usage[col][i] {
-                    active[i].push(col);
+        let mut masks = vec![0u32; length];
+        for col in 0..key_usage.len() {
+            let bit = 1u32 << col;
+            let usage = &key_usage[col];
+            for i in 0..length {
+                if usage[i] {
+                    masks[i] |= bit;
                 }
             }
         }
-        active
+        masks
     }
 
     fn get_key_usage(
@@ -447,8 +440,13 @@ impl SRCalculator {
         let mut j_ks = vec![vec![0.0; base_corners.len()]; k as usize];
         let mut delta_ks = vec![vec![1e9; base_corners.len()]; k as usize];
 
+        let x_pow_025 = x.powf(0.25);
+        let lambda1_x = 0.11 * x_pow_025;
         for col in 0..k as usize {
             let notes = &note_seq_by_column[col];
+            // Notes are time-ordered, so corner cursors only advance.
+            let mut left_idx = 0usize;
+            let mut right_idx = 0usize;
             for i in 0..notes.len().saturating_sub(1) {
                 let (_, h1, _) = notes[i];
                 let (_, h2, _) = notes[i + 1];
@@ -458,20 +456,29 @@ impl SRCalculator {
                     continue;
                 }
 
-                let x_pow_025 = x.powf(0.25);
-                let lambda1_x = 0.11 * x_pow_025;
                 let abs_delta = (delta - 0.08).abs();
                 let temp = 0.15 + abs_delta;
                 let temp4 = temp * temp * temp * temp;
                 let jack = 1.0 - 7e-5 / temp4;
                 let val = 1.0 / (delta * (delta + lambda1_x)) * jack;
 
-                let left_idx = base_corners.partition_point(|&x| x < h1 as f64);
-                let right_idx = base_corners.partition_point(|&x| x < h2 as f64);
+                let h1f = h1 as f64;
+                let h2f = h2 as f64;
+                while left_idx < base_corners.len() && base_corners[left_idx] < h1f {
+                    left_idx += 1;
+                }
+                if right_idx < left_idx {
+                    right_idx = left_idx;
+                }
+                while right_idx < base_corners.len() && base_corners[right_idx] < h2f {
+                    right_idx += 1;
+                }
 
+                let j_row = &mut j_ks[col];
+                let d_row = &mut delta_ks[col];
                 for j in left_idx..right_idx {
-                    j_ks[col][j] = val;
-                    delta_ks[col][j] = f64::min(delta_ks[col][j], delta);
+                    j_row[j] = val;
+                    d_row[j] = f64::min(d_row[j], delta);
                 }
             }
         }
@@ -485,16 +492,18 @@ impl SRCalculator {
 
         // Aggregate across columns
         let mut jbar = vec![0.0; base_corners.len()];
+        let key_count = k as usize;
         for i in 0..base_corners.len() {
-            let mut vals = vec![];
-            let mut weights = vec![];
-            for col in 0..k as usize {
+            let mut weighted_sum = 0.0_f64;
+            let mut total_weight = 0.0_f64;
+            for col in 0..key_count {
                 let val = jbar_ks[col][i].max(0.0);
-                vals.push(val.powf(5.0));
-                weights.push(1.0 / f64::max(delta_ks[col][i], 1e-9));
+                let weight = 1.0 / f64::max(delta_ks[col][i], 1e-9);
+                // val^5 via multiplies; val is non-negative.
+                let v2 = val * val;
+                weighted_sum += v2 * v2 * val * weight;
+                total_weight += weight;
             }
-            let weighted_sum: f64 = vals.iter().zip(weights.iter()).map(|(v, w)| v * w).sum();
-            let total_weight: f64 = weights.iter().sum();
             let combined = if total_weight <= 0.0 {
                 0.0
             } else {
@@ -510,7 +519,7 @@ impl SRCalculator {
         k: i32,
         x: f64,
         note_seq_by_column: &[Vec<(i32, i32, i32)>],
-        active_columns: &[Vec<usize>],
+        active_masks: &[u32],
         base_corners: &[f64],
         cross: &[f64],
     ) -> Vec<f64> {
@@ -558,25 +567,28 @@ impl SRCalculator {
                 let left_idx = base_corners.partition_point(|&x| x < h1 as f64);
                 let right_idx = base_corners.partition_point(|&x| x < h2 as f64);
 
-                let idx_start = left_idx.min(active_columns.len().saturating_sub(1));
-                let idx_end = right_idx.min(active_columns.len().saturating_sub(1));
+                let idx_start = left_idx.min(active_masks.len().saturating_sub(1));
+                let idx_end = right_idx.min(active_masks.len().saturating_sub(1));
+                let mask_start = active_masks[idx_start];
+                let mask_end = active_masks[idx_end];
 
                 let condition1 = if col == 0 {
                     true
                 } else {
-                    !active_columns[idx_start].contains(&(col - 1))
-                        && !active_columns[idx_end].contains(&(col - 1))
+                    let bit = 1u32 << (col - 1);
+                    (mask_start & bit) == 0 && (mask_end & bit) == 0
                 };
-                let condition2 = !active_columns[idx_start].contains(&col)
-                    && !active_columns[idx_end].contains(&col);
+                let bit_col = 1u32 << col;
+                let condition2 = (mask_start & bit_col) == 0 && (mask_end & bit_col) == 0;
                 if condition1 || condition2 {
                     val *= 1.0 - matrix[col];
                 }
 
+                let cross_val =
+                    (0.4 * (delta.max(0.06).max(0.75 * x)).powf(-2.0) - 80.0).max(0.0);
                 for j in left_idx..right_idx {
                     x_ks[col][j] = val;
-                    fast_cross[col][j] =
-                        (0.4 * (delta.max(0.06).max(0.75 * x)).powf(-2.0) - 80.0).max(0.0);
+                    fast_cross[col][j] = cross_val;
                 }
             }
         }
@@ -731,7 +743,7 @@ impl SRCalculator {
     fn compute_abar(
         _k: i32,
         delta_ks: &[Vec<f64>],
-        active_columns: &[Vec<usize>],
+        active_masks: &[u32],
         a_corners: &[f64],
         base_corners: &[f64],
     ) -> Vec<f64> {
@@ -739,28 +751,36 @@ impl SRCalculator {
         for i in 0..a_corners.len() {
             let s = a_corners[i];
             let idx = Self::bisect_left(base_corners, s);
-            let idx = idx.min(active_columns.len().saturating_sub(1));
-            let cols = &active_columns[idx];
-            for j in 0..cols.len().saturating_sub(1) {
-                let c0 = cols[j];
-                let c1 = cols[j + 1];
-                let delta_gap = (delta_ks[c0][idx] - delta_ks[c1][idx]).abs();
-                let max_delta = delta_ks[c0][idx].max(delta_ks[c1][idx]);
-                let offset = (max_delta - 0.11).max(0.0);
-                let offset_contribution = 0.4 * offset;
-                let diff = delta_gap + offset_contribution;
-                if diff < 0.02 {
-                    let factor_base = max_delta;
-                    let factor_contribution = 0.5 * factor_base;
-                    let factor = 0.75 + factor_contribution;
-                    a_step[i] *= factor.min(1.0);
-                } else if diff < 0.07 {
-                    let factor_base = max_delta;
-                    let growth = 5.0 * diff;
-                    let factor_contribution = 0.5 * factor_base;
-                    let factor = 0.65 + growth + factor_contribution;
-                    a_step[i] *= factor.min(1.0);
+            let idx = idx.min(active_masks.len().saturating_sub(1));
+            let mut mask = active_masks[idx];
+            let mut prev: Option<usize> = None;
+            let mut col = 0usize;
+            while mask != 0 {
+                if (mask & 1) != 0 {
+                    if let Some(c0) = prev {
+                        let c1 = col;
+                        let delta_gap = (delta_ks[c0][idx] - delta_ks[c1][idx]).abs();
+                        let max_delta = delta_ks[c0][idx].max(delta_ks[c1][idx]);
+                        let offset = (max_delta - 0.11).max(0.0);
+                        let offset_contribution = 0.4 * offset;
+                        let diff = delta_gap + offset_contribution;
+                        if diff < 0.02 {
+                            let factor_base = max_delta;
+                            let factor_contribution = 0.5 * factor_base;
+                            let factor = 0.75 + factor_contribution;
+                            a_step[i] *= factor.min(1.0);
+                        } else if diff < 0.07 {
+                            let factor_base = max_delta;
+                            let growth = 5.0 * diff;
+                            let factor_contribution = 0.5 * factor_base;
+                            let factor = 0.65 + growth + factor_contribution;
+                            a_step[i] *= factor.min(1.0);
+                        }
+                    }
+                    prev = Some(col);
                 }
+                mask >>= 1;
+                col += 1;
             }
         }
         Self::smooth_on_corners(&a_step, a_corners, 250.0, 0.0, SmoothMode::Average)
@@ -841,32 +861,57 @@ impl SRCalculator {
     }
 
     fn interp_values(new_x: &[f64], old_x: &[f64], old_vals: &[f64]) -> Vec<f64> {
-        new_x
-            .iter()
-            .map(|&x| {
-                if x <= old_x[0] {
-                    old_vals[0]
-                } else if x >= old_x[old_x.len() - 1] {
-                    old_vals[old_vals.len() - 1]
-                } else {
-                    let idx = old_x.partition_point(|&val| val < x) - 1;
-                    let frac = (x - old_x[idx]) / (old_x[idx + 1] - old_x[idx]);
-                    old_vals[idx] + frac * (old_vals[idx + 1] - old_vals[idx])
-                }
-            })
-            .collect()
+        if new_x.is_empty() {
+            return Vec::new();
+        }
+        if old_x.is_empty() {
+            return vec![0.0; new_x.len()];
+        }
+
+        // Both axes are sorted; walk them together instead of binary-searching every sample.
+        // Cursor `idx` is always the largest index with old_x[idx] < x (same as partition_point - 1).
+        let mut out = Vec::with_capacity(new_x.len());
+        let mut idx = 0usize;
+        let last = old_x.len() - 1;
+        for &x in new_x {
+            if x <= old_x[0] {
+                out.push(old_vals[0]);
+                continue;
+            }
+            if x >= old_x[last] {
+                out.push(old_vals[last]);
+                continue;
+            }
+            while idx + 1 < old_x.len() && old_x[idx + 1] < x {
+                idx += 1;
+            }
+            let denom = old_x[idx + 1] - old_x[idx];
+            let frac = (x - old_x[idx]) / denom;
+            out.push(old_vals[idx] + frac * (old_vals[idx + 1] - old_vals[idx]));
+        }
+        out
     }
 
     fn step_interp(new_x: &[f64], old_x: &[f64], old_vals: &[f64]) -> Vec<f64> {
         // Upper bound, not lower bound: at an exact corner the reference reads that corner's step, and the corners
         // are shared between the two arrays by construction.
-        new_x
-            .iter()
-            .map(|&x| {
-                let idx = old_x.partition_point(|&val| val <= x).saturating_sub(1);
-                old_vals[idx.min(old_vals.len() - 1)]
-            })
-            .collect()
+        if new_x.is_empty() {
+            return Vec::new();
+        }
+        if old_x.is_empty() {
+            return vec![0.0; new_x.len()];
+        }
+
+        let mut out = Vec::with_capacity(new_x.len());
+        let mut idx = 0usize;
+        for &x in new_x {
+            while idx + 1 < old_x.len() && old_x[idx + 1] <= x {
+                idx += 1;
+            }
+            // Equivalent to partition_point(|&val| val <= x).saturating_sub(1).
+            out.push(old_vals[idx.min(old_vals.len() - 1)]);
+        }
+        out
     }
 
     fn cumulative_sum(x: &[f64], f: &[f64]) -> Vec<f64> {
@@ -877,17 +922,6 @@ impl SRCalculator {
         f_cum
     }
 
-    fn query_cumsum(q: f64, x: &[f64], f_cum: &[f64], f: &[f64]) -> f64 {
-        if q <= x[0] {
-            return 0.0;
-        }
-        if q >= x[x.len() - 1] {
-            return f_cum[f_cum.len() - 1];
-        }
-        let i = x.partition_point(|&val| val < q).saturating_sub(1);
-        f_cum[i] + f[i] * (q - x[i])
-    }
-
     fn smooth_on_corners(
         f: &[f64],
         x: &[f64],
@@ -895,14 +929,50 @@ impl SRCalculator {
         scale: f64,
         mode: SmoothMode,
     ) -> Vec<f64> {
+        let n = x.len();
+        if n == 0 {
+            return Vec::new();
+        }
+
         let f_cum = Self::cumulative_sum(x, f);
-        let mut g = vec![0.0; f.len()];
-        for i in 0..x.len() {
+        let mut g = vec![0.0; n];
+
+        // s increases across corners, so the clipped window bounds are non-decreasing and the
+        // partition cursors only move forward (O(n) instead of O(n log n) binary searches).
+        let mut ia = 0usize;
+        let mut ib = 0usize;
+        let x0 = x[0];
+        let x_last = x[n - 1];
+        let cum_last = f_cum[n - 1];
+
+        for i in 0..n {
             let s = x[i];
-            let a = (s - window).max(x[0]);
-            let b = (s + window).min(x[x.len() - 1]);
-            let integral =
-                Self::query_cumsum(b, x, &f_cum, f) - Self::query_cumsum(a, x, &f_cum, f);
+            let a = (s - window).max(x0);
+            let b = (s + window).min(x_last);
+
+            while ia + 1 < n && x[ia + 1] < a {
+                ia += 1;
+            }
+            while ib + 1 < n && x[ib + 1] < b {
+                ib += 1;
+            }
+
+            let integral_a = if a <= x0 {
+                0.0
+            } else if a >= x_last {
+                cum_last
+            } else {
+                f_cum[ia] + f[ia] * (a - x[ia])
+            };
+            let integral_b = if b <= x0 {
+                0.0
+            } else if b >= x_last {
+                cum_last
+            } else {
+                f_cum[ib] + f[ib] * (b - x[ib])
+            };
+            let integral = integral_b - integral_a;
+
             if mode == SmoothMode::Average {
                 g[i] = integral / (b - a).max(1e-9);
             } else {
@@ -949,12 +1019,6 @@ impl SRCalculator {
         // Per-corner difficulty and the component contributions it decomposes into. This is one loop over the same
         // values the C# breakdown computes, so the components cannot drift from the rating they belong to.
         let mut d_all = vec![0.0; n];
-        let mut bracket_contribution = vec![0.0; n];
-        let mut jack_contribution = vec![0.0; n];
-        let mut burst_contribution = vec![0.0; n];
-        let mut ln_usage_contribution = vec![0.0; n];
-        let mut ln_release_contribution = vec![0.0; n];
-        let mut anchor_contribution = vec![0.0; n];
         let mut bracket_alloc = vec![0.0; n];
         let mut jack_alloc = vec![0.0; n];
         let mut burst_alloc = vec![0.0; n];
@@ -963,124 +1027,116 @@ impl SRCalculator {
         let mut anchor_alloc = vec![0.0; n];
 
         for i in 0..n {
-            let actual_term1 = Self::jack_term(jbar[i], abar[i], ks_arr[i]);
-            let burst_only_term2 = Self::burst_term(burst_bar[i], 0.0, abar[i], c_arr[i]);
-            let ln_usage_term2 = Self::burst_term(ln_usage_bar[i], 0.0, abar[i], c_arr[i]);
-            let anchored_burst_term2 = Self::burst_term(pbar[i], 0.0, abar[i], c_arr[i]);
-            let actual_term2 = Self::burst_term(pbar[i], rbar[i], abar[i], c_arr[i]);
+            let abar_i = abar[i];
+            let ks_i = ks_arr[i];
+            let c_i = c_arr[i];
+            let xbar_i = xbar[i];
+            let coord = Self::coordination_power(abar_i, ks_i);
+            let burst_coord = if abar_i <= 0.0 {
+                0.0
+            } else {
+                abar_i.powf(2.0 / 3.0)
+            };
+
+            let actual_term1 = Self::jack_term_with_coord(jbar[i], coord);
+            let burst_only_term2 =
+                Self::burst_term_with_coord(burst_bar[i], 0.0, burst_coord, c_i);
+            let ln_usage_term2 =
+                Self::burst_term_with_coord(ln_usage_bar[i], 0.0, burst_coord, c_i);
+            let anchored_burst_term2 =
+                Self::burst_term_with_coord(pbar[i], 0.0, burst_coord, c_i);
+            let actual_term2 =
+                Self::burst_term_with_coord(pbar[i], rbar[i], burst_coord, c_i);
 
             let without_burst_branch =
-                Self::local_difficulty(xbar[i], abar[i], ks_arr[i], actual_term1, 0.0);
-            let with_burst_only =
-                Self::local_difficulty(xbar[i], abar[i], ks_arr[i], actual_term1, burst_only_term2);
-            let with_ln_usage =
-                Self::local_difficulty(xbar[i], abar[i], ks_arr[i], actual_term1, ln_usage_term2);
-            let with_anchor = Self::local_difficulty(
-                xbar[i],
-                abar[i],
-                ks_arr[i],
+                Self::local_difficulty_with_coord(xbar_i, coord, actual_term1, 0.0);
+            let with_burst_only = Self::local_difficulty_with_coord(
+                xbar_i,
+                coord,
+                actual_term1,
+                burst_only_term2,
+            );
+            let with_ln_usage = Self::local_difficulty_with_coord(
+                xbar_i,
+                coord,
+                actual_term1,
+                ln_usage_term2,
+            );
+            let with_anchor = Self::local_difficulty_with_coord(
+                xbar_i,
+                coord,
                 actual_term1,
                 anchored_burst_term2,
             );
-            let actual_difficulty =
-                Self::local_difficulty(xbar[i], abar[i], ks_arr[i], actual_term1, actual_term2);
+            let actual_difficulty = Self::local_difficulty_with_coord(
+                xbar_i,
+                coord,
+                actual_term1,
+                actual_term2,
+            );
 
             d_all[i] = actual_difficulty;
 
-            bracket_contribution[i] = (actual_difficulty
-                - Self::local_difficulty(0.0, abar[i], ks_arr[i], actual_term1, actual_term2))
+            let bracket_contribution = (actual_difficulty
+                - Self::local_difficulty_with_coord(0.0, coord, actual_term1, actual_term2))
             .max(0.0);
-            jack_contribution[i] = (actual_difficulty
-                - Self::local_difficulty(xbar[i], abar[i], ks_arr[i], 0.0, actual_term2))
+            let jack_contribution = (actual_difficulty
+                - Self::local_difficulty_with_coord(xbar_i, coord, 0.0, actual_term2))
             .max(0.0);
-            burst_contribution[i] = (with_burst_only - without_burst_branch).max(0.0);
-            ln_usage_contribution[i] = (with_ln_usage - with_burst_only).max(0.0);
-            anchor_contribution[i] = (with_anchor - with_ln_usage).max(0.0);
-            ln_release_contribution[i] = (actual_difficulty - with_anchor).max(0.0);
+            let burst_contribution = (with_burst_only - without_burst_branch).max(0.0);
+            let ln_usage_contribution = (with_ln_usage - with_burst_only).max(0.0);
+            let anchor_contribution = (with_anchor - with_ln_usage).max(0.0);
+            let ln_release_contribution = (actual_difficulty - with_anchor).max(0.0);
 
-            let total_marginal = bracket_contribution[i]
-                + jack_contribution[i]
-                + burst_contribution[i]
-                + ln_usage_contribution[i]
-                + ln_release_contribution[i]
-                + anchor_contribution[i];
+            let total_marginal = bracket_contribution
+                + jack_contribution
+                + burst_contribution
+                + ln_usage_contribution
+                + ln_release_contribution
+                + anchor_contribution;
 
             if actual_difficulty <= 0.0 || total_marginal <= 0.0 {
                 continue;
             }
 
             let scale = actual_difficulty / total_marginal;
-            bracket_alloc[i] = bracket_contribution[i] * scale;
-            jack_alloc[i] = jack_contribution[i] * scale;
-            burst_alloc[i] = burst_contribution[i] * scale;
-            ln_usage_alloc[i] = ln_usage_contribution[i] * scale;
-            ln_release_alloc[i] = ln_release_contribution[i] * scale;
-            anchor_alloc[i] = anchor_contribution[i] * scale;
+            bracket_alloc[i] = bracket_contribution * scale;
+            jack_alloc[i] = jack_contribution * scale;
+            burst_alloc[i] = burst_contribution * scale;
+            ln_usage_alloc[i] = ln_usage_contribution * scale;
+            ln_release_alloc[i] = ln_release_contribution * scale;
+            anchor_alloc[i] = anchor_contribution * scale;
         }
 
+        let note_boost = Self::note_count_boost(note_seq, ln_seq);
         let sr = Self::finalise_difficulty(
             &d_all,
             &effective_weights,
-            note_seq,
-            ln_seq,
+            note_boost,
             config.rescale_threshold,
         );
 
         let mut components = [0.0; COMPONENT_COUNT];
-        components[0] = Self::contribution_star(
-            &bracket_alloc,
-            &d_all,
-            &effective_weights,
-            note_seq,
-            ln_seq,
-            sr,
-            config.rescale_threshold,
-        );
-        components[1] = Self::contribution_star(
-            &jack_alloc,
-            &d_all,
-            &effective_weights,
-            note_seq,
-            ln_seq,
-            sr,
-            config.rescale_threshold,
-        );
-        components[2] = Self::contribution_star(
-            &burst_alloc,
-            &d_all,
-            &effective_weights,
-            note_seq,
-            ln_seq,
-            sr,
-            config.rescale_threshold,
-        );
-        components[3] = Self::contribution_star(
-            &ln_usage_alloc,
-            &d_all,
-            &effective_weights,
-            note_seq,
-            ln_seq,
-            sr,
-            config.rescale_threshold,
-        );
-        components[4] = Self::contribution_star(
-            &ln_release_alloc,
-            &d_all,
-            &effective_weights,
-            note_seq,
-            ln_seq,
-            sr,
-            config.rescale_threshold,
-        );
-        components[5] = Self::contribution_star(
-            &anchor_alloc,
-            &d_all,
-            &effective_weights,
-            note_seq,
-            ln_seq,
-            sr,
-            config.rescale_threshold,
-        );
+        let mut scratch = Vec::with_capacity(n);
+        let allocs = [
+            &bracket_alloc[..],
+            &jack_alloc[..],
+            &burst_alloc[..],
+            &ln_usage_alloc[..],
+            &ln_release_alloc[..],
+            &anchor_alloc[..],
+        ];
+        for (slot, contribution) in components.iter_mut().zip(allocs.iter()) {
+            *slot = Self::contribution_star_into(
+                contribution,
+                &d_all,
+                &effective_weights,
+                note_boost,
+                sr,
+                config.rescale_threshold,
+                &mut scratch,
+            );
+        }
 
         Self::normalise_components(sr, &mut components);
 
@@ -1096,32 +1152,27 @@ impl SRCalculator {
         }
     }
 
-    fn jack_term(jack_value: f64, abar: f64, active_columns: f64) -> f64 {
-        let coordination = Self::coordination_power(abar, active_columns);
+    fn jack_term_with_coord(jack_value: f64, coordination: f64) -> f64 {
         let limited = jack_value.min(8.0 + 0.85 * jack_value);
-
         0.4 * safe_pow(coordination * limited, 1.5)
     }
 
-    fn burst_term(burst_value: f64, release_value: f64, abar: f64, density: f64) -> f64 {
+    fn burst_term_with_coord(
+        burst_value: f64,
+        release_value: f64,
+        coordination: f64,
+        density: f64,
+    ) -> f64 {
         let component = 0.8 * burst_value + release_value * 35.0 / (density + 8.0);
-        let coordination = if abar <= 0.0 {
-            0.0
-        } else {
-            abar.powf(2.0 / 3.0)
-        };
-
         0.6 * safe_pow(coordination * component, 1.5)
     }
 
-    fn local_difficulty(
+    fn local_difficulty_with_coord(
         bracket: f64,
-        abar: f64,
-        active_columns: f64,
+        coordination: f64,
         jack_term: f64,
         burst_term: f64,
     ) -> f64 {
-        let coordination = Self::coordination_power(abar, active_columns);
         let sum_terms = jack_term + burst_term;
         let s = if sum_terms <= 0.0 {
             0.0
@@ -1140,15 +1191,26 @@ impl SRCalculator {
         primary + s * 0.27
     }
 
+    fn note_count_boost(note_seq: &[(i32, i32, i32)], ln_seq: &[(i32, i32, i32)]) -> f64 {
+        let mut total_notes = note_seq.len() as f64;
+        for &(_, h, t) in ln_seq {
+            if t >= 0 {
+                let len = (t - h).min(1000) as f64;
+                total_notes += 0.5 * (len / 200.0);
+            }
+        }
+        total_notes
+    }
+
     /// One component's share of the rating, expressed as stars.
-    fn contribution_star(
+    fn contribution_star_into(
         contribution: &[f64],
         total_difficulty: &[f64],
         weights: &[f64],
-        note_seq: &[(i32, i32, i32)],
-        ln_seq: &[(i32, i32, i32)],
+        note_boost: f64,
         total_sr: f64,
         threshold: f64,
+        scratch: &mut Vec<f64>,
     ) -> f64 {
         if contribution.is_empty()
             || total_difficulty.is_empty()
@@ -1162,20 +1224,26 @@ impl SRCalculator {
             .len()
             .min(total_difficulty.len())
             .min(weights.len());
-        let mut clamped = vec![0.0; count];
-        let mut local_weights = vec![0.0; count];
 
+        let mut any = false;
         for i in 0..count {
-            clamped[i] = contribution[i].max(0.0).min(total_difficulty[i].max(0.0));
-            local_weights[i] = weights[i];
+            if contribution[i] > 0.0 {
+                any = true;
+                break;
+            }
         }
-
-        if clamped.iter().all(|&v| v <= 0.0) {
+        if !any {
             return 0.0;
         }
 
+        scratch.clear();
+        scratch.reserve(count);
+        for i in 0..count {
+            scratch.push(contribution[i].max(0.0).min(total_difficulty[i].max(0.0)));
+        }
+
         let component_sr =
-            Self::finalise_difficulty(&clamped, &local_weights, note_seq, ln_seq, threshold);
+            Self::finalise_difficulty(scratch, weights, note_boost, threshold);
 
         round2(component_sr.clamp(0.0, total_sr))
     }
@@ -1206,91 +1274,66 @@ impl SRCalculator {
     fn finalise_difficulty(
         difficulties: &[f64],
         weights: &[f64],
-        note_seq: &[(i32, i32, i32)],
-        ln_seq: &[(i32, i32, i32)],
+        note_boost: f64,
         rescale_threshold: f64,
     ) -> f64 {
-        // Combine and sort by difficulty, stable sort to match C#
+        if difficulties.is_empty() {
+            return 0.0;
+        }
+
+        // Sort by difficulty with original index as tie-break (same order as a stable sort on difficulty).
         let mut combined: Vec<(usize, f64, f64)> = difficulties
             .iter()
             .enumerate()
             .map(|(idx, &d)| (idx, d, weights[idx].max(0.0)))
             .collect();
-        combined.sort_by(|a, b| {
-            use std::cmp::Ordering;
-            if a.1.is_nan() && b.1.is_nan() {
-                Ordering::Equal
-            } else if a.1.is_nan() {
-                Ordering::Greater
-            } else if b.1.is_nan() {
-                Ordering::Less
-            } else {
-                match a.1.partial_cmp(&b.1).unwrap() {
-                    Ordering::Equal => a.0.cmp(&b.0), // stable by original index
-                    ord => ord,
-                }
-            }
+        combined.sort_unstable_by(|a, b| {
+            a.1.total_cmp(&b.1).then_with(|| a.0.cmp(&b.0))
         });
 
-        if combined.is_empty() {
-            return 0.0;
+        let n = combined.len();
+        let mut cumulative = 0.0_f64;
+        let mut weighted_mean_numerator = 0.0_f64;
+        let mut norm = vec![0.0; n];
+        for i in 0..n {
+            let d = combined[i].1;
+            let w = combined[i].2;
+            cumulative += w;
+            // d^5 via multiplies: difficulties are non-negative by construction.
+            let d2 = d * d;
+            weighted_mean_numerator += d2 * d2 * d * w;
+            norm[i] = cumulative;
         }
 
-        let sorted_d: Vec<f64> = combined.iter().map(|(_, d, _)| *d).collect();
-        let sorted_weights: Vec<f64> = combined.iter().map(|(_, _, w)| *w).collect();
-
-        // Cumulative weights
-        let mut cumulative = vec![0.0; sorted_weights.len()];
-        cumulative[0] = sorted_weights[0];
-        for i in 1..sorted_weights.len() {
-            cumulative[i] = cumulative[i - 1] + sorted_weights[i];
+        let total_weight = cumulative.max(1e-9);
+        for v in &mut norm {
+            *v /= total_weight;
         }
-
-        let total_weight = cumulative.last().unwrap().max(1e-9);
-        let norm: Vec<f64> = cumulative.iter().map(|&v| v / total_weight).collect();
 
         let targets = [0.945, 0.935, 0.925, 0.915, 0.845, 0.835, 0.825, 0.815];
 
-        // Percentile 93
         let mut percentile93 = 0.0;
         for i in 0..4 {
-            let index = Self::bisect_left(&norm, targets[i]).min(sorted_d.len() - 1);
-            percentile93 += sorted_d[index];
+            let index = Self::bisect_left(&norm, targets[i]).min(n - 1);
+            percentile93 += combined[index].1;
         }
         percentile93 /= 4.0;
 
-        // Percentile 83
         let mut percentile83 = 0.0;
         for i in 4..8 {
-            let index = Self::bisect_left(&norm, targets[i]).min(sorted_d.len() - 1);
-            percentile83 += sorted_d[index];
+            let index = Self::bisect_left(&norm, targets[i]).min(n - 1);
+            percentile83 += combined[index].1;
         }
         percentile83 /= 4.0;
 
-        // Weighted mean
-        let mut weighted_mean_numerator = 0.0;
-        for i in 0..sorted_d.len() {
-            weighted_mean_numerator += sorted_d[i].powf(5.0) * sorted_weights[i];
-        }
         let weighted_mean = (weighted_mean_numerator / total_weight).max(0.0).powf(0.2);
 
-        // SR calculation
         let top_component = 0.25 * 0.88 * percentile93;
         let middle_component = 0.2 * 0.94 * percentile83;
         let mean_component = 0.55 * weighted_mean;
         let mut sr = top_component + middle_component + mean_component;
-        sr = sr.powf(1.0) / 8.0_f64.powf(1.0) * 8.0;
 
-        // Total notes adjustment
-        let mut total_notes = note_seq.len() as f64;
-        for &(_, h, t) in ln_seq {
-            if t >= 0 {
-                let len = (t - h).min(1000) as f64;
-                total_notes += 0.5 * (len / 200.0);
-            }
-        }
-
-        sr *= total_notes / (total_notes + 60.0);
+        sr *= note_boost / (note_boost + 60.0);
         sr = Self::rescale_high(sr, rescale_threshold);
         sr *= 0.975;
 
