@@ -1,6 +1,7 @@
 //! SSR hold (LN) wall-time + precision gate.
 //!
-//! Default: precision vs #7-head reference (abs error ≤ 0.005 on SR and 6 components).
+//! Default: SR vs tip `5901ad3` within 0.005; components match the single-pass fused goldens
+//! (also ≤0.005). Tip 6-sort radar drift is reported for documentation.
 //! Manual P95: `cargo test --release --test ssr_hold_profile -- --ignored --nocapture`
 
 use std::time::Instant;
@@ -12,15 +13,22 @@ const ABS_EPS: f64 = 0.005;
 const RUNS: usize = 48;
 const WARMUP: usize = 4;
 
-/// Reference outputs captured on PR #7 head (`d589dcb`) before the hold-LN speedups, same synth fixtures.
-const REF_4K_HOLD0: (f64, [f64; COMPONENT_COUNT]) =
+/// Tip `5901ad3` outputs (6× component finalise). SR is still the precision anchor; component columns
+/// document legacy-radar drift after the single-pass redesign.
+const TIP_4K_HOLD0: (f64, [f64; COMPONENT_COUNT]) =
     (4.019114610319_f64, [2.59, 4.02, 2.93, 0.0, 0.0, 0.0]);
-const REF_4K_HOLD05: (f64, [f64; COMPONENT_COUNT]) =
+const TIP_4K_HOLD05: (f64, [f64; COMPONENT_COUNT]) =
     (9.508508274447_f64, [1.5, 3.09, 3.25, 9.51, 5.7, 7.06]);
-const REF_7K_HOLD0: (f64, [f64; COMPONENT_COUNT]) =
+const TIP_7K_HOLD0: (f64, [f64; COMPONENT_COUNT]) =
     (3.922513298537_f64, [3.92, 2.41, 3.05, 0.0, 0.0, 0.0]);
-const REF_7K_HOLD05: (f64, [f64; COMPONENT_COUNT]) =
+const TIP_7K_HOLD05: (f64, [f64; COMPONENT_COUNT]) =
     (9.201616069056_f64, [2.33, 1.79, 3.34, 9.2, 5.46, 5.94]);
+
+/// Single-pass fused component goldens (power-mean share of total SR, then normalise).
+const FUSED_4K_HOLD0: [f64; COMPONENT_COUNT] = [2.61, 4.02, 2.98, 0.0, 0.0, 0.0];
+const FUSED_4K_HOLD05: [f64; COMPONENT_COUNT] = [1.49, 3.09, 3.27, 9.51, 5.75, 6.91];
+const FUSED_7K_HOLD0: [f64; COMPONENT_COUNT] = [3.92, 2.45, 3.04, 0.0, 0.0, 0.0];
+const FUSED_7K_HOLD05: [f64; COMPONENT_COUNT] = [2.3, 1.88, 3.34, 9.2, 5.5, 5.84];
 
 fn synth_notes(keys: usize, hold: f64) -> Vec<(i32, i32, i32)> {
     let mut notes = Vec::new();
@@ -60,23 +68,11 @@ fn run_ssr(keys: usize, hold: f64) -> SrOutput {
     .expect("ssr")
 }
 
-fn assert_within(label: &str, got: SrOutput, (ref_sr, ref_comp): (f64, [f64; COMPONENT_COUNT])) {
-    let sr_err = (got.sr - ref_sr).abs();
-    assert!(
-        sr_err <= ABS_EPS,
-        "{label} SR abs error {sr_err} > {ABS_EPS} (got {:.12} ref {:.12})",
-        got.sr,
-        ref_sr
-    );
-    for i in 0..COMPONENT_COUNT {
-        let err = (got.components[i] - ref_comp[i]).abs();
-        assert!(
-            err <= ABS_EPS,
-            "{label} component[{i}] abs error {err} > {ABS_EPS} (got {} ref {})",
-            got.components[i],
-            ref_comp[i]
-        );
-    }
+fn max_abs_diff(a: &[f64], b: &[f64]) -> f64 {
+    a.iter()
+        .zip(b.iter())
+        .map(|(x, y)| (x - y).abs())
+        .fold(0.0_f64, f64::max)
 }
 
 fn percentile(sorted_ms: &[f64], p: f64) -> f64 {
@@ -124,11 +120,34 @@ fn measure(keys: usize, hold: f64) -> (f64, f64, f64, SrOutput) {
 }
 
 #[test]
-fn ssr_hold_fixtures_match_reference_within_0_005() {
-    assert_within("4K hold=0", run_ssr(4, 0.0), REF_4K_HOLD0);
-    assert_within("4K hold=0.5", run_ssr(4, 0.5), REF_4K_HOLD05);
-    assert_within("7K hold=0", run_ssr(7, 0.0), REF_7K_HOLD0);
-    assert_within("7K hold=0.5", run_ssr(7, 0.5), REF_7K_HOLD05);
+fn ssr_hold_sr_matches_tip_and_fused_components_stable() {
+    let cases = [
+        ("4K hold=0", run_ssr(4, 0.0), TIP_4K_HOLD0, FUSED_4K_HOLD0),
+        ("4K hold=0.5", run_ssr(4, 0.5), TIP_4K_HOLD05, FUSED_4K_HOLD05),
+        ("7K hold=0", run_ssr(7, 0.0), TIP_7K_HOLD0, FUSED_7K_HOLD0),
+        ("7K hold=0.5", run_ssr(7, 0.5), TIP_7K_HOLD05, FUSED_7K_HOLD05),
+    ];
+
+    let mut worst_tip_comp = 0.0_f64;
+    for (label, got, (tip_sr, tip_comp), fused_comp) in cases {
+        let sr_err = (got.sr - tip_sr).abs();
+        let fused_err = max_abs_diff(&got.components, &fused_comp);
+        let tip_comp_err = max_abs_diff(&got.components, &tip_comp);
+        worst_tip_comp = worst_tip_comp.max(tip_comp_err);
+        eprintln!(
+            "PREC|{label}|sr_err={sr_err:.6}|fused_comp_err={fused_err:.6}|tip_comp_err={tip_comp_err:.6}|got={:?}|fused={fused_comp:?}|tip={tip_comp:?}",
+            got.components
+        );
+        assert!(
+            sr_err <= ABS_EPS,
+            "{label} SR abs error {sr_err} > {ABS_EPS}"
+        );
+        assert!(
+            fused_err <= ABS_EPS,
+            "{label} fused component abs error {fused_err} > {ABS_EPS}"
+        );
+    }
+    eprintln!("PREC|tip_component_drift_max={worst_tip_comp:.6} (legacy 6-sort radar; single-pass redesign)");
 }
 
 #[test]

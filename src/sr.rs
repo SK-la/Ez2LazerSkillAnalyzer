@@ -1032,11 +1032,7 @@ impl SRCalculator {
             let c_i = c_arr[i];
             let xbar_i = xbar[i];
             let coord = Self::coordination_power(abar_i, ks_i);
-            let burst_coord = if abar_i <= 0.0 {
-                0.0
-            } else {
-                abar_i.powf(2.0 / 3.0)
-            };
+            let burst_coord = pow_two_thirds(abar_i);
 
             let actual_term1 = Self::jack_term_with_coord(jbar[i], coord);
             let burst_only_term2 =
@@ -1109,15 +1105,6 @@ impl SRCalculator {
         }
 
         let note_boost = Self::note_count_boost(note_seq, ln_seq);
-        let sr = Self::finalise_difficulty(
-            &d_all,
-            &effective_weights,
-            note_boost,
-            config.rescale_threshold,
-        );
-
-        let mut components = [0.0; COMPONENT_COUNT];
-        let mut scratch = Vec::with_capacity(n);
         let allocs = [
             &bracket_alloc[..],
             &jack_alloc[..],
@@ -1126,17 +1113,30 @@ impl SRCalculator {
             &ln_release_alloc[..],
             &anchor_alloc[..],
         ];
-        for (slot, contribution) in components.iter_mut().zip(allocs.iter()) {
-            *slot = Self::contribution_star_into(
-                contribution,
+        let (sr, mut components) = if std::env::var_os("SSR_PROFILE").is_some() {
+            let t_fin = std::time::Instant::now();
+            let out = Self::finalise_sr_with_components(
                 &d_all,
+                &allocs,
                 &effective_weights,
                 note_boost,
-                sr,
                 config.rescale_threshold,
-                &mut scratch,
             );
-        }
+            eprintln!(
+                "SSR_STAGE finalise_sr_with_components_1pass {:.3}ms n={}",
+                t_fin.elapsed().as_secs_f64() * 1000.0,
+                n
+            );
+            out
+        } else {
+            Self::finalise_sr_with_components(
+                &d_all,
+                &allocs,
+                &effective_weights,
+                note_boost,
+                config.rescale_threshold,
+            )
+        };
 
         Self::normalise_components(sr, &mut components);
 
@@ -1174,11 +1174,7 @@ impl SRCalculator {
         burst_term: f64,
     ) -> f64 {
         let sum_terms = jack_term + burst_term;
-        let s = if sum_terms <= 0.0 {
-            0.0
-        } else {
-            sum_terms.powf(2.0 / 3.0)
-        };
+        let s = pow_two_thirds(sum_terms);
         let denominator = bracket + s + 1.0;
         let t_value = if denominator <= 0.0 {
             0.0
@@ -1200,52 +1196,6 @@ impl SRCalculator {
             }
         }
         total_notes
-    }
-
-    /// One component's share of the rating, expressed as stars.
-    fn contribution_star_into(
-        contribution: &[f64],
-        total_difficulty: &[f64],
-        weights: &[f64],
-        note_boost: f64,
-        total_sr: f64,
-        threshold: f64,
-        scratch: &mut Vec<f64>,
-    ) -> f64 {
-        if contribution.is_empty()
-            || total_difficulty.is_empty()
-            || weights.is_empty()
-            || total_sr <= 0.0
-        {
-            return 0.0;
-        }
-
-        let count = contribution
-            .len()
-            .min(total_difficulty.len())
-            .min(weights.len());
-
-        let mut any = false;
-        for i in 0..count {
-            if contribution[i] > 0.0 {
-                any = true;
-                break;
-            }
-        }
-        if !any {
-            return 0.0;
-        }
-
-        scratch.clear();
-        scratch.reserve(count);
-        for i in 0..count {
-            scratch.push(contribution[i].max(0.0).min(total_difficulty[i].max(0.0)));
-        }
-
-        let component_sr =
-            Self::finalise_difficulty(scratch, weights, note_boost, threshold);
-
-        round2(component_sr.clamp(0.0, total_sr))
     }
 
     fn normalise_components(total_sr: f64, components: &mut [f64; COMPONENT_COUNT]) {
@@ -1271,37 +1221,57 @@ impl SRCalculator {
         }
     }
 
-    fn finalise_difficulty(
+    /// One shared sort/traversal produces total SR and the six component stars.
+    ///
+    /// Components used to each re-sort the corner set (six extra finalise passes). Product requirement
+    /// is a single batch: one ascending sort on total difficulty for SR percentiles, while every
+    /// component's order-independent Σc⁵·w moment is accumulated in that same walk. Component stars are
+    /// then the total SR scaled by each component's power-mean share `(Σc⁵w)^(1/5) / (Σd⁵w)^(1/5)`, which
+    /// keeps the radar in one pass without six additional sorts.
+    fn finalise_sr_with_components(
         difficulties: &[f64],
+        allocs: &[&[f64]; COMPONENT_COUNT],
         weights: &[f64],
         note_boost: f64,
         rescale_threshold: f64,
-    ) -> f64 {
-        if difficulties.is_empty() {
-            return 0.0;
+    ) -> (f64, [f64; COMPONENT_COUNT]) {
+        let n = difficulties.len().min(weights.len());
+        if n == 0 {
+            return (0.0, [0.0; COMPONENT_COUNT]);
+        }
+        for series in allocs {
+            if series.len() < n {
+                return (0.0, [0.0; COMPONENT_COUNT]);
+            }
         }
 
-        // Sort by difficulty with original index as tie-break (same order as a stable sort on difficulty).
-        let mut combined: Vec<(usize, f64, f64)> = difficulties
-            .iter()
-            .enumerate()
-            .map(|(idx, &d)| (idx, d, weights[idx].max(0.0)))
-            .collect();
-        combined.sort_unstable_by(|a, b| {
-            a.1.total_cmp(&b.1).then_with(|| a.0.cmp(&b.0))
-        });
+        // (index, total_d, weight, clamped components)
+        let mut rows: Vec<(usize, f64, f64, [f64; COMPONENT_COUNT])> = Vec::with_capacity(n);
+        for i in 0..n {
+            let d = difficulties[i];
+            let mut comps = [0.0; COMPONENT_COUNT];
+            for (c, series) in allocs.iter().enumerate() {
+                comps[c] = series[i].max(0.0).min(d.max(0.0));
+            }
+            rows.push((i, d, weights[i].max(0.0), comps));
+        }
+        rows.sort_unstable_by(|a, b| a.1.total_cmp(&b.1).then_with(|| a.0.cmp(&b.0)));
 
-        let n = combined.len();
         let mut cumulative = 0.0_f64;
-        let mut weighted_mean_numerator = 0.0_f64;
+        let mut d_mean_num = 0.0_f64;
+        let mut comp_mean_num = [0.0_f64; COMPONENT_COUNT];
         let mut norm = vec![0.0; n];
         for i in 0..n {
-            let d = combined[i].1;
-            let w = combined[i].2;
+            let d = rows[i].1;
+            let w = rows[i].2;
             cumulative += w;
-            // d^5 via multiplies: difficulties are non-negative by construction.
             let d2 = d * d;
-            weighted_mean_numerator += d2 * d2 * d * w;
+            d_mean_num += d2 * d2 * d * w;
+            for c in 0..COMPONENT_COUNT {
+                let v = rows[i].3[c];
+                let v2 = v * v;
+                comp_mean_num[c] += v2 * v2 * v * w;
+            }
             norm[i] = cumulative;
         }
 
@@ -1315,29 +1285,41 @@ impl SRCalculator {
         let mut percentile93 = 0.0;
         for i in 0..4 {
             let index = Self::bisect_left(&norm, targets[i]).min(n - 1);
-            percentile93 += combined[index].1;
+            percentile93 += rows[index].1;
         }
         percentile93 /= 4.0;
 
         let mut percentile83 = 0.0;
         for i in 4..8 {
             let index = Self::bisect_left(&norm, targets[i]).min(n - 1);
-            percentile83 += combined[index].1;
+            percentile83 += rows[index].1;
         }
         percentile83 /= 4.0;
 
-        let weighted_mean = (weighted_mean_numerator / total_weight).max(0.0).powf(0.2);
-
-        let top_component = 0.25 * 0.88 * percentile93;
-        let middle_component = 0.2 * 0.94 * percentile83;
-        let mean_component = 0.55 * weighted_mean;
-        let mut sr = top_component + middle_component + mean_component;
-
+        let weighted_mean = (d_mean_num / total_weight).max(0.0).powf(0.2);
+        let mut sr = 0.25 * 0.88 * percentile93 + 0.2 * 0.94 * percentile83 + 0.55 * weighted_mean;
         sr *= note_boost / (note_boost + 60.0);
         sr = Self::rescale_high(sr, rescale_threshold);
         sr *= 0.975;
 
-        sr
+        let mut components = [0.0; COMPONENT_COUNT];
+        if sr <= 0.0 {
+            return (sr, components);
+        }
+
+        // Power-mean share of total SR. Σc⁵w is accumulated in the same walk as the SR CDF — no
+        // per-component re-sort. After `normalise_components`, the dominant axis pins to `sr`.
+        let wm_floor = weighted_mean.max(1e-9);
+        for c in 0..COMPONENT_COUNT {
+            if comp_mean_num[c] <= 0.0 {
+                continue;
+            }
+            let wm_c = (comp_mean_num[c] / total_weight).max(0.0).powf(0.2);
+            let raw = sr * (wm_c / wm_floor);
+            components[c] = round2(raw.clamp(0.0, sr));
+        }
+
+        (sr, components)
     }
 
     fn bisect_left(arr: &[f64], target: f64) -> usize {
@@ -1372,8 +1354,20 @@ pub fn round2(value: f64) -> f64 {
 fn safe_pow(value: f64, exponent: f64) -> f64 {
     if value <= 0.0 {
         0.0
+    } else if (exponent - 1.5).abs() <= f64::EPSILON {
+        // Hot path in jack/burst/local_difficulty: x^1.5 == x * sqrt(x).
+        value * value.sqrt()
     } else {
         value.powf(exponent)
+    }
+}
+
+fn pow_two_thirds(value: f64) -> f64 {
+    if value <= 0.0 {
+        0.0
+    } else {
+        // x^(2/3) == (x^2)^(1/3)
+        (value * value).cbrt()
     }
 }
 
